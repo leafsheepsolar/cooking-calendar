@@ -1,7 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'calendar_app.dart';
+
 void main() {
-  runApp(const MyApp());
+  runApp(const CookingCalendarApp());
 }
 
 class MyApp extends StatelessWidget {

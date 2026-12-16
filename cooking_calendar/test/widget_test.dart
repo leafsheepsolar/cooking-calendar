@@ -7,24 +7,27 @@
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-
-import 'package:cooking_calendar/main.dart';
+import 'package:cooking_calendar/calendar_app.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
+  testWidgets('plans a recipe and records it as cooked', (tester) async {
+    await tester.pumpWidget(const CookingCalendarApp());
 
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
+    expect(find.text('Cooking Calendar'), findsOneWidget);
+    await tester.tap(find.text('Choose a recipe'));
+    await tester.pumpAndSettle();
+    final spaghettiOption = find.byKey(const ValueKey('picker-spaghetti'));
+    await tester.ensureVisible(spaghettiOption);
+    await tester.pumpAndSettle();
+    await tester.tap(spaghettiOption);
+    await tester.pumpAndSettle();
 
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
-    await tester.pump();
+    expect(find.text('Meal planned'), findsOneWidget);
+    expect(find.text('Mark as cooked'), findsOneWidget);
+    await tester.tap(find.text('Mark as cooked'));
+    await tester.pumpAndSettle();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.textContaining('Cooked today'), findsWidgets);
+    expect(find.text('Cooked'), findsOneWidget);
   });
 }
