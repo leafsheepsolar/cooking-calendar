@@ -1,4 +1,11 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart'
+    show MissingPluginException, PlatformException;
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() => runApp(const CookingCalendarApp());
 
@@ -28,11 +35,48 @@ class CalendarPage extends StatefulWidget {
 class _CalendarPageState extends State<CalendarPage> {
   final DateTime _today = _dateOnly(DateTime.now());
   late DateTime _selectedDate = _today;
-  final Map<String, String> _plannedMeals = {};
+  final List<Recipe> _recipes = [..._defaultRecipes];
+  final Map<String, List<PlannedMeal>> _plannedMeals = {};
   final Map<String, List<DateTime>> _cookedDates = {};
-  final Set<String> _completedDays = {};
+  final Set<String> _completedMeals = {};
+  final Set<String> _customTags = {};
+  String? _courseFilter;
+  String? _tagFilter;
+  bool _sortByPriceDescending = false;
+  bool _loading = true;
 
-  static const _recipes = <Recipe>[
+  static const _defaultRecipes = <Recipe>[
+    Recipe(
+      id: 'shrimp-cocktail',
+      name: 'Shrimp cocktail',
+      category: 'Appetizer',
+      description: 'Chilled shrimp with a bright, tangy cocktail sauce.',
+      icon: Icons.restaurant_menu,
+      color: Color(0xFFE87967),
+      servings: 4,
+      prepMinutes: 15,
+      cookMinutes: 5,
+      restMinutes: 30,
+      costPerServing: 4.50,
+      ease: 2,
+      ingredients: [
+        '1 lb large shrimp, peeled and deveined',
+        '1/2 cup ketchup',
+        '2 tbsp prepared horseradish',
+        '1 tbsp fresh lemon juice',
+        '1 tsp Worcestershire sauce',
+        'A few drops hot sauce',
+        '1/4 tsp black pepper',
+        'Lemon wedges, for serving',
+      ],
+      steps: [
+        'Bring a pot of salted water to a boil. Add the shrimp and cook for 2 to 3 minutes, just until pink and opaque.',
+        'Drain the shrimp and chill them in ice water until cold, then drain and pat dry.',
+        'Make the dipping sauce by stirring together the ketchup, horseradish, lemon juice, Worcestershire sauce, hot sauce and black pepper.',
+        'Chill the sauce for at least 30 minutes so the flavors blend.',
+        'Serve the chilled shrimp around a bowl of cocktail sauce with lemon wedges.',
+      ],
+    ),
     Recipe(
       id: 'jello',
       name: 'Jello',
@@ -60,7 +104,7 @@ class _CalendarPageState extends State<CalendarPage> {
     Recipe(
       id: 'spaghetti',
       name: 'Spaghetti & meatballs',
-      category: 'Dinner',
+      category: 'Entree',
       description: 'Beef browned from raw, then simmered in sauce.',
       icon: Icons.restaurant,
       color: Color(0xFFD49A37),
@@ -87,7 +131,7 @@ class _CalendarPageState extends State<CalendarPage> {
     Recipe(
       id: 'caesar',
       name: 'Caesar salad',
-      category: 'Lunch',
+      category: 'Salad',
       description: 'Crisp romaine, Parmesan and crunchy croutons.',
       icon: Icons.eco_outlined,
       color: Color(0xFF658B55),
@@ -112,6 +156,107 @@ class _CalendarPageState extends State<CalendarPage> {
     ),
   ];
 
+  @override
+  void initState() {
+    super.initState();
+    _loadSavedState();
+  }
+
+  Future<void> _loadSavedState() async {
+    late final SharedPreferences preferences;
+    try {
+      preferences = await SharedPreferences.getInstance();
+    } on PlatformException catch (error) {
+      _showMessage('Could not load saved recipes: ${error.message}');
+      if (mounted) setState(() => _loading = false);
+      return;
+    } on MissingPluginException {
+      _showMessage('Local recipe storage is not available on this platform.');
+      if (mounted) setState(() => _loading = false);
+      return;
+    }
+    final saved = preferences.getString('cookingCalendarData');
+    if (saved != null) {
+      try {
+        final data = jsonDecode(saved);
+        if (data is! Map<String, dynamic>) {
+          throw const FormatException('Saved calendar data is not an object.');
+        }
+        final customRecipes = (data['recipes'] as List<dynamic>)
+            .map((item) => Recipe.fromJson(item as Map<String, dynamic>))
+            .toList();
+        final savedPlans = <String, List<PlannedMeal>>{};
+        final rawPlans = data['plans'] as Map<String, dynamic>;
+        for (final entry in rawPlans.entries) {
+          savedPlans[entry.key] = (entry.value as List<dynamic>)
+              .map((item) => PlannedMeal.fromJson(item as Map<String, dynamic>))
+              .toList();
+        }
+        final savedCookedDates = <String, List<DateTime>>{};
+        final rawCookedDates = data['cookedDates'] as Map<String, dynamic>;
+        for (final entry in rawCookedDates.entries) {
+          savedCookedDates[entry.key] = (entry.value as List<dynamic>)
+              .map((item) => DateTime.parse(item as String))
+              .toList();
+        }
+        final savedTags = (data['tags'] as List<dynamic>).cast<String>();
+        final savedCompletedMeals = (data['completedMeals'] as List<dynamic>)
+            .cast<String>();
+        setState(() {
+          _recipes.addAll(customRecipes);
+          _plannedMeals.addAll(savedPlans);
+          _cookedDates.addAll(savedCookedDates);
+          _customTags.addAll(savedTags);
+          _completedMeals.addAll(savedCompletedMeals);
+        });
+      } on FormatException catch (error) {
+        _showMessage('Could not read saved recipes: ${error.message}');
+      } on TypeError {
+        _showMessage('Saved recipe data is incomplete or invalid.');
+      }
+    }
+    if (mounted) setState(() => _loading = false);
+  }
+
+  Future<void> _saveState() async {
+    final data = {
+      'recipes': _recipes
+          .where((recipe) => recipe.isCustom)
+          .map((recipe) => recipe.toJson())
+          .toList(),
+      'plans': _plannedMeals.map(
+        (date, meals) =>
+            MapEntry(date, meals.map((meal) => meal.toJson()).toList()),
+      ),
+      'cookedDates': _cookedDates.map(
+        (recipeId, dates) => MapEntry(recipeId, dates.map(_dateKey).toList()),
+      ),
+      'completedMeals': _completedMeals.toList(),
+      'tags': _customTags.toList(),
+    };
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      final saved = await preferences.setString(
+        'cookingCalendarData',
+        jsonEncode(data),
+      );
+      if (!saved) {
+        _showMessage('The recipe changes could not be saved.');
+      }
+    } on PlatformException catch (error) {
+      _showMessage('Could not save your recipes: ${error.message}');
+    } on MissingPluginException {
+      _showMessage('Local recipe storage is not available on this platform.');
+    }
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
   List<DateTime> get _weekDays => List.generate(
     7,
     (index) => _startOfWeek(_selectedDate).add(Duration(days: index)),
@@ -119,12 +264,22 @@ class _CalendarPageState extends State<CalendarPage> {
 
   String get _selectedKey => _dateKey(_selectedDate);
 
-  Recipe? get _selectedRecipe {
-    final id = _plannedMeals[_selectedKey];
-    for (final recipe in _recipes) {
-      if (recipe.id == id) return recipe;
-    }
-    return null;
+  List<PlannedMeal> get _selectedMeals =>
+      _plannedMeals[_selectedKey] ?? const <PlannedMeal>[];
+
+  List<Recipe> get _filteredRecipes {
+    final filtered = _recipes.where((recipe) {
+      final matchesCourse =
+          _courseFilter == null || recipe.category == _courseFilter;
+      final matchesTag = _tagFilter == null || recipe.tags.contains(_tagFilter);
+      return matchesCourse && matchesTag;
+    }).toList();
+    filtered.sort(
+      (a, b) => _sortByPriceDescending
+          ? b.costPerServing.compareTo(a.costPerServing)
+          : a.costPerServing.compareTo(b.costPerServing),
+    );
+    return filtered;
   }
 
   Future<void> _chooseRecipe() async {
@@ -132,31 +287,40 @@ class _CalendarPageState extends State<CalendarPage> {
       context: context,
       showDragHandle: true,
       builder: (context) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
+        child: SingleChildScrollView(
           padding: const EdgeInsets.fromLTRB(20, 4, 20, 24),
-          children: [
-            Text(
-              'Choose a recipe',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 12),
-            for (final item in _recipes)
-              RecipeTile(
-                key: ValueKey('picker-${item.id}'),
-                recipe: item,
-                novelty: _novelty(item.id),
-                onTap: () => Navigator.pop(context, item),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Choose a recipe',
+                style: Theme.of(context).textTheme.titleLarge,
               ),
-          ],
+              const SizedBox(height: 12),
+              for (final item in _recipes)
+                RecipeTile(
+                  key: ValueKey('picker-${item.id}'),
+                  recipe: item,
+                  novelty: _novelty(item.id),
+                  onTap: () => Navigator.pop(context, item),
+                ),
+            ],
+          ),
         ),
       ),
     );
     if (recipe != null && mounted) {
       setState(() {
-        _plannedMeals[_selectedKey] = recipe.id;
-        _completedDays.remove(_selectedKey);
+        _plannedMeals
+            .putIfAbsent(_selectedKey, () => [])
+            .add(
+              PlannedMeal(
+                id: '${DateTime.now().microsecondsSinceEpoch}-${recipe.id}',
+                recipeId: recipe.id,
+              ),
+            );
       });
+      await _saveState();
     }
   }
 
@@ -186,13 +350,42 @@ class _CalendarPageState extends State<CalendarPage> {
     ),
   );
 
-  void _markCooked() {
-    final recipe = _selectedRecipe;
-    if (recipe == null || _completedDays.contains(_selectedKey)) return;
+  Future<void> _createRecipe() async {
+    final result = await showModalBottomSheet<RecipeDraft>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.94,
+        child: RecipeEditor(availableTags: _customTags),
+      ),
+    );
+    if (result == null || !mounted) return;
     setState(() {
-      _completedDays.add(_selectedKey);
+      _recipes.add(result.recipe);
+      _customTags.addAll(result.newTags);
+    });
+    await _saveState();
+  }
+
+  Future<void> _markCooked(PlannedMeal meal, Recipe recipe) async {
+    if (_completedMeals.contains(meal.id)) return;
+    setState(() {
+      _completedMeals.add(meal.id);
       _cookedDates.putIfAbsent(recipe.id, () => []).add(_selectedDate);
     });
+    await _saveState();
+  }
+
+  Future<void> _removeMeal(PlannedMeal meal) async {
+    setState(() {
+      _plannedMeals[_selectedKey]?.removeWhere((item) => item.id == meal.id);
+      if (_plannedMeals[_selectedKey]?.isEmpty ?? false) {
+        _plannedMeals.remove(_selectedKey);
+      }
+      _completedMeals.remove(meal.id);
+    });
+    await _saveState();
   }
 
   void _changeWeek(int offset) => setState(() {
@@ -201,173 +394,257 @@ class _CalendarPageState extends State<CalendarPage> {
 
   @override
   Widget build(BuildContext context) {
-    final recipe = _selectedRecipe;
-    final completed = _completedDays.contains(_selectedKey);
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+            child: _loading
+                ? const Center(child: Text('Loading recipes...'))
+                : ListView(
+                    padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
+                    children: [
+                      Text(
+                        'YOUR WEEK, WELL PLANNED',
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: const Color(0xFF286354),
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 1.1,
+                            ),
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        'Cooking Calendar',
+                        style: Theme.of(context).textTheme.headlineMedium
+                            ?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: const Color(0xFF20352F),
+                            ),
+                      ),
+                      const SizedBox(height: 25),
+                      Row(
                         children: [
-                          Text(
-                            'YOUR WEEK, WELL PLANNED',
-                            style: Theme.of(context).textTheme.labelMedium
-                                ?.copyWith(
-                                  color: const Color(0xFF286354),
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.1,
-                                ),
+                          Expanded(
+                            child: Text(
+                              MaterialLocalizations.of(context)
+                                  .formatMonthYear(_selectedDate),
+                              style: Theme.of(context).textTheme.titleLarge
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
                           ),
-                          const SizedBox(height: 5),
-                          Text(
-                            'Cooking Calendar',
-                            style: Theme.of(context).textTheme.headlineMedium
-                                ?.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  color: const Color(0xFF20352F),
-                                ),
+                          IconButton(
+                            tooltip: 'Previous week',
+                            onPressed: () => _changeWeek(-1),
+                            icon: const Icon(Icons.chevron_left),
+                          ),
+                          IconButton(
+                            tooltip: 'Next week',
+                            onPressed: () => _changeWeek(1),
+                            icon: const Icon(Icons.chevron_right),
                           ),
                         ],
                       ),
-                    ),
-                    IconButton(
-                      tooltip: 'Browse recipes',
-                      onPressed: _chooseRecipe,
-                      icon: const Icon(Icons.menu_book_outlined),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 25),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        MaterialLocalizations.of(context)
-                            .formatMonthYear(_selectedDate),
-                        style: Theme.of(context).textTheme.titleLarge
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: 'Previous week',
-                      onPressed: () => _changeWeek(-1),
-                      icon: const Icon(Icons.chevron_left),
-                    ),
-                    IconButton(
-                      tooltip: 'Next week',
-                      onPressed: () => _changeWeek(1),
-                      icon: const Icon(Icons.chevron_right),
-                    ),
-                  ],
-                ),
-                Row(
-                  children: [
-                    for (final day in _weekDays)
-                      Expanded(child: _dayButton(day)),
-                  ],
-                ),
-                const SizedBox(height: 28),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
+                      Row(
                         children: [
-                          Text(
-                            MaterialLocalizations.of(context)
-                                .formatFullDate(_selectedDate),
-                            style: Theme.of(context).textTheme.titleLarge
-                                ?.copyWith(fontWeight: FontWeight.w700),
+                          for (final day in _weekDays)
+                            Expanded(child: _dayButton(day)),
+                        ],
+                      ),
+                      const SizedBox(height: 28),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  MaterialLocalizations.of(context)
+                                      .formatFullDate(_selectedDate),
+                                  style: Theme.of(context).textTheme.titleLarge
+                                      ?.copyWith(fontWeight: FontWeight.w700),
+                                ),
+                                const SizedBox(height: 3),
+                                Text(
+                                  _selectedMeals.isEmpty
+                                      ? 'No meals planned'
+                                      : '${_selectedMeals.length} ${_selectedMeals.length == 1 ? 'meal' : 'meals'} planned',
+                                  style: Theme.of(context).textTheme.bodyMedium
+                                      ?.copyWith(
+                                        color: const Color(0xFF66736D),
+                                      ),
+                                ),
+                              ],
+                            ),
                           ),
-                          const SizedBox(height: 3),
-                          Text(
-                            recipe == null ? 'No meal planned' : 'Meal planned',
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(color: const Color(0xFF66736D)),
+                          FilledButton.tonalIcon(
+                            onPressed: _chooseRecipe,
+                            icon: const Icon(Icons.add),
+                            label: const Text('Add meal'),
                           ),
                         ],
                       ),
-                    ),
-                    if (recipe != null)
-                      IconButton(
-                        tooltip: 'Remove planned meal',
-                        onPressed: () => setState(() {
-                          _plannedMeals.remove(_selectedKey);
-                          _completedDays.remove(_selectedKey);
-                        }),
-                        icon: const Icon(Icons.close),
+                      const SizedBox(height: 12),
+                      if (_selectedMeals.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.all(18),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFE9EFE9),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Row(
+                            children: [
+                              Icon(
+                                Icons.add_circle_outline,
+                                color: Color(0xFF286354),
+                              ),
+                              SizedBox(width: 12),
+                              Expanded(
+                                child: Text('Add any recipes to this day.'),
+                              ),
+                            ],
+                          ),
+                        )
+                      else
+                        for (final meal in _selectedMeals)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: _PlannedMeal(
+                              recipe: _recipes.firstWhere(
+                                (recipe) => recipe.id == meal.recipeId,
+                              ),
+                              novelty: _novelty(meal.recipeId),
+                              completed: _completedMeals.contains(meal.id),
+                              onOpen: () => _showDetails(
+                                _recipes.firstWhere(
+                                  (recipe) => recipe.id == meal.recipeId,
+                                ),
+                              ),
+                              onRemove: () => _removeMeal(meal),
+                              onMarkCooked: () => _markCooked(
+                                meal,
+                                _recipes.firstWhere(
+                                  (recipe) => recipe.id == meal.recipeId,
+                                ),
+                              ),
+                            ),
+                          ),
+                      const SizedBox(height: 30),
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Recipe library',
+                              style: Theme.of(context).textTheme.titleLarge
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          TextButton.icon(
+                            key: const ValueKey('new-recipe'),
+                            onPressed: _createRecipe,
+                            icon: const Icon(Icons.add),
+                            label: const Text('New recipe'),
+                          ),
+                        ],
                       ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                if (recipe == null)
-                  Container(
-                    padding: const EdgeInsets.all(18),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE9EFE9),
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.add_circle_outline,
-                          color: Color(0xFF286354),
+                      Text(
+                        '${_filteredRecipes.length} of ${_recipes.length} recipes',
+                        style: Theme.of(context).textTheme.bodySmall
+                            ?.copyWith(color: const Color(0xFF66736D)),
+                      ),
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        children: [
+                          DropdownButton<String>(
+                            key: const ValueKey('course-filter'),
+                            value: _courseFilter ?? 'All courses',
+                            items:
+                                [
+                                      'All courses',
+                                      'Salad',
+                                      'Appetizer',
+                                      'Entree',
+                                      'Dessert',
+                                    ]
+                                    .map(
+                                      (course) => DropdownMenuItem(
+                                        value: course,
+                                        child: Text(course),
+                                      ),
+                                    )
+                                    .toList(),
+                            onChanged: (value) => setState(
+                              () => _courseFilter = value == 'All courses'
+                                  ? null
+                                  : value,
+                            ),
+                          ),
+                          DropdownButton<bool>(
+                            key: const ValueKey('price-sort'),
+                            value: _sortByPriceDescending,
+                            items: const [
+                              DropdownMenuItem(
+                                value: false,
+                                child: Text('Price: least to most'),
+                              ),
+                              DropdownMenuItem(
+                                value: true,
+                                child: Text('Price: most to least'),
+                              ),
+                            ],
+                            onChanged: (value) => setState(
+                              () => _sortByPriceDescending = value ?? false,
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (_customTags.isNotEmpty) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Filter by tag',
+                          style: Theme.of(context).textTheme.labelMedium,
                         ),
-                        const SizedBox(width: 12),
-                        const Expanded(child: Text('Give this day a meal.')),
-                        FilledButton.tonal(
-                          onPressed: _chooseRecipe,
-                          child: const Text('Choose a recipe'),
+                        Wrap(
+                          spacing: 6,
+                          children: [
+                            FilterChip(
+                              label: const Text('All tags'),
+                              selected: _tagFilter == null,
+                              onSelected: (_) =>
+                                  setState(() => _tagFilter = null),
+                            ),
+                            for (final tag in _customTags)
+                              FilterChip(
+                                label: Text(tag),
+                                selected: _tagFilter == tag,
+                                onSelected: (selected) => setState(
+                                  () => _tagFilter = selected ? tag : null,
+                                ),
+                              ),
+                          ],
                         ),
                       ],
-                    ),
-                  )
-                else
-                  _PlannedMeal(
-                    recipe: recipe,
-                    novelty: _novelty(recipe.id),
-                    completed: completed,
-                    onOpen: () => _showDetails(recipe),
-                    onMarkCooked: _markCooked,
+                      const SizedBox(height: 8),
+                      if (_filteredRecipes.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 20),
+                          child: Text('No recipes match these filters.'),
+                        )
+                      else
+                        for (final item in _filteredRecipes)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 9),
+                            child: RecipeTile(
+                              recipe: item,
+                              novelty: _novelty(item.id),
+                              onTap: () => _showDetails(item),
+                            ),
+                          ),
+                    ],
                   ),
-                const SizedBox(height: 30),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Recipe box',
-                        style: Theme.of(context).textTheme.titleLarge
-                            ?.copyWith(fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                    Text(
-                      '${_recipes.length} recipes',
-                      style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: const Color(0xFF66736D)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                for (final item in _recipes)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 9),
-                    child: RecipeTile(
-                      recipe: item,
-                      novelty: _novelty(item.id),
-                      onTap: () => _showDetails(item),
-                    ),
-                  ),
-              ],
-            ),
           ),
         ),
       ),
@@ -435,6 +712,7 @@ class _PlannedMeal extends StatelessWidget {
     required this.novelty,
     required this.completed,
     required this.onOpen,
+    required this.onRemove,
     required this.onMarkCooked,
   });
 
@@ -442,6 +720,7 @@ class _PlannedMeal extends StatelessWidget {
   final String novelty;
   final bool completed;
   final VoidCallback onOpen;
+  final VoidCallback onRemove;
   final VoidCallback onMarkCooked;
 
   @override
@@ -477,7 +756,11 @@ class _PlannedMeal extends StatelessWidget {
                   ],
                 ),
               ),
-              const Icon(Icons.chevron_right, color: Color(0xFF66736D)),
+              IconButton(
+                tooltip: 'Remove planned meal',
+                onPressed: onRemove,
+                icon: const Icon(Icons.close),
+              ),
             ],
           ),
         ),
@@ -485,13 +768,13 @@ class _PlannedMeal extends StatelessWidget {
         Row(
           children: [
             _Metric(
-              icon: Icons.schedule_outlined,
-              label: '${recipe.activeMinutes} min',
+              icon: Icons.people_outline,
+              label: 'Serves ${recipe.servings}',
             ),
             const SizedBox(width: 16),
             _Metric(
               icon: Icons.payments_outlined,
-              label: '\$${recipe.costPerServing.toStringAsFixed(2)} / serving',
+              label: '${_priceLevel(recipe.costPerServing)} / serving',
             ),
           ],
         ),
@@ -561,13 +844,20 @@ class RecipeTile extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    '${recipe.activeMinutes} min · \$${recipe.costPerServing.toStringAsFixed(2)} / serving · ${recipe.easeLabel}',
+                    '${recipe.category} · Serves ${recipe.servings} · ${_priceLevel(recipe.costPerServing)} / serving',
                     style: Theme.of(context).textTheme.bodySmall
                         ?.copyWith(color: const Color(0xFF66736D)),
                   ),
                   const SizedBox(height: 7),
                   TimeGauge(recipe: recipe, compact: true),
                   const SizedBox(height: 4),
+                  if (recipe.tags.isNotEmpty)
+                    Text(
+                      recipe.tags.join(' · '),
+                      style: Theme.of(context).textTheme.labelSmall
+                          ?.copyWith(color: const Color(0xFF66736D)),
+                    ),
+                  if (recipe.tags.isNotEmpty) const SizedBox(height: 4),
                   Text(
                     novelty,
                     style: Theme.of(context).textTheme.labelSmall
@@ -597,7 +887,17 @@ class _RecipeIcon extends StatelessWidget {
       color: recipe.color.withValues(alpha: 0.14),
       borderRadius: BorderRadius.circular(9),
     ),
-    child: Icon(recipe.icon, color: recipe.color),
+    child: recipe.imageData == null
+        ? Icon(recipe.icon, color: recipe.color)
+        : ClipRRect(
+            borderRadius: BorderRadius.circular(9),
+            child: Image.memory(
+              base64Decode(recipe.imageData!),
+              fit: BoxFit.cover,
+              errorBuilder: (context, error, stackTrace) =>
+                  Icon(recipe.icon, color: recipe.color),
+            ),
+          ),
   );
 }
 
@@ -626,23 +926,26 @@ class TimeGauge extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
-      if (!compact)
-        Padding(
-          padding: const EdgeInsets.only(bottom: 7),
-          child: Row(
-            children: [
-              const Expanded(child: Text('Estimated active time')),
-              Text(
-                '${recipe.activeMinutes} min',
-                style: const TextStyle(fontWeight: FontWeight.w700),
+      Padding(
+        padding: const EdgeInsets.only(bottom: 7),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                compact ? 'Est. time to serve' : 'Estimated time to serve',
               ),
-            ],
-          ),
+            ),
+            Text(
+              _formatDuration(recipe.totalMinutes),
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ],
         ),
+      ),
       ClipRRect(
         borderRadius: BorderRadius.circular(5),
         child: LinearProgressIndicator(
-          value: (recipe.activeMinutes / 90).clamp(0.0, 1.0),
+          value: (recipe.totalMinutes / 240).clamp(0.0, 1.0),
           minHeight: compact ? 4 : 7,
           backgroundColor: const Color(0xFFE5EAE5),
           color: recipe.color,
@@ -652,11 +955,38 @@ class TimeGauge extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.only(top: 6),
           child: Text(
-            'Prep ${recipe.prepMinutes} min · Cook ${recipe.cookMinutes} min',
+            'Prep ${_formatDuration(recipe.prepMinutes)} · Cook ${_formatDuration(recipe.cookMinutes)} · Rest ${_formatDuration(recipe.restMinutes)}',
             style: Theme.of(context).textTheme.bodySmall
                 ?.copyWith(color: const Color(0xFF66736D)),
           ),
         ),
+      if (compact)
+        Padding(
+          padding: const EdgeInsets.only(top: 5),
+          child: Text(
+            'Est. active time ${_formatDuration(recipe.activeMinutes)} · Prep ${_formatDuration(recipe.prepMinutes)} · Cook ${_formatDuration(recipe.cookMinutes)}',
+            style: Theme.of(context).textTheme.labelSmall
+                ?.copyWith(color: const Color(0xFF66736D)),
+          ),
+        ),
+      if (!compact) ...[
+        const SizedBox(height: 14),
+        Row(
+          children: [
+            const Expanded(child: Text('Estimated active time')),
+            Text(
+              _formatDuration(recipe.activeMinutes),
+              style: const TextStyle(fontWeight: FontWeight.w700),
+            ),
+          ],
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Prep ${_formatDuration(recipe.prepMinutes)} · Cook ${_formatDuration(recipe.cookMinutes)}',
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: const Color(0xFF66736D)),
+        ),
+      ],
     ],
   );
 }
@@ -696,20 +1026,17 @@ class RecipeDetails extends StatelessWidget {
         ],
       ),
       const SizedBox(height: 20),
-      Row(
+      Wrap(
+        spacing: 16,
+        runSpacing: 12,
         children: [
-          Expanded(
-            child: _DetailMetric(
-              label: 'Per serving',
-              value: '\$${recipe.costPerServing.toStringAsFixed(2)}',
-            ),
+          _DetailMetric(label: 'Serves', value: '${recipe.servings} people'),
+          _DetailMetric(
+            label: 'Price per serving',
+            value: _priceLevel(recipe.costPerServing),
           ),
-          Expanded(
-            child: _DetailMetric(label: 'Difficulty', value: recipe.easeLabel),
-          ),
-          Expanded(
-            child: _DetailMetric(label: 'Novelty', value: novelty),
-          ),
+          _DetailMetric(label: 'Difficulty', value: recipe.easeLabel),
+          _DetailMetric(label: 'Novelty', value: novelty),
         ],
       ),
       const SizedBox(height: 20),
@@ -819,6 +1146,9 @@ class Recipe {
     required this.ease,
     required this.ingredients,
     required this.steps,
+    this.tags = const [],
+    this.imageData,
+    this.isCustom = false,
   });
 
   final String id;
@@ -835,8 +1165,13 @@ class Recipe {
   final int ease;
   final List<String> ingredients;
   final List<String> steps;
+  final List<String> tags;
+  final String? imageData;
+  final bool isCustom;
 
   int get activeMinutes => prepMinutes + cookMinutes;
+
+  int get totalMinutes => activeMinutes + restMinutes;
 
   String get easeLabel => switch (ease) {
     1 => 'Very easy',
@@ -845,7 +1180,451 @@ class Recipe {
     4 => 'Involved',
     _ => 'Project',
   };
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'category': category,
+    'description': description,
+    'servings': servings,
+    'prepMinutes': prepMinutes,
+    'cookMinutes': cookMinutes,
+    'restMinutes': restMinutes,
+    'costPerServing': costPerServing,
+    'ease': ease,
+    'ingredients': ingredients,
+    'steps': steps,
+    'tags': tags,
+    'imageData': imageData,
+  };
+
+  factory Recipe.fromJson(Map<String, dynamic> json) {
+    final category = json['category'] as String;
+    return Recipe(
+      id: json['id'] as String,
+      name: json['name'] as String,
+      category: category,
+      description: json['description'] as String,
+      icon: _iconForCourse(category),
+      color: _colorForCourse(category),
+      servings: json['servings'] as int,
+      prepMinutes: json['prepMinutes'] as int,
+      cookMinutes: json['cookMinutes'] as int,
+      restMinutes: json['restMinutes'] as int,
+      costPerServing: (json['costPerServing'] as num).toDouble(),
+      ease: json['ease'] as int,
+      ingredients: (json['ingredients'] as List<dynamic>).cast<String>(),
+      steps: (json['steps'] as List<dynamic>).cast<String>(),
+      tags: (json['tags'] as List<dynamic>).cast<String>(),
+      imageData: json['imageData'] as String?,
+      isCustom: true,
+    );
+  }
 }
+
+class PlannedMeal {
+  const PlannedMeal({required this.id, required this.recipeId});
+
+  final String id;
+  final String recipeId;
+
+  Map<String, String> toJson() => {'id': id, 'recipeId': recipeId};
+
+  factory PlannedMeal.fromJson(Map<String, dynamic> json) => PlannedMeal(
+    id: json['id'] as String,
+    recipeId: json['recipeId'] as String,
+  );
+}
+
+class RecipeDraft {
+  const RecipeDraft({required this.recipe, required this.newTags});
+
+  final Recipe recipe;
+  final List<String> newTags;
+}
+
+class RecipeEditor extends StatefulWidget {
+  const RecipeEditor({required this.availableTags, super.key});
+
+  final Set<String> availableTags;
+
+  @override
+  State<RecipeEditor> createState() => _RecipeEditorState();
+}
+
+class _RecipeEditorState extends State<RecipeEditor> {
+  final _formKey = GlobalKey<FormState>();
+  final _name = TextEditingController();
+  final _description = TextEditingController();
+  final _servings = TextEditingController(text: '4');
+  final _prep = TextEditingController();
+  final _cook = TextEditingController();
+  final _rest = TextEditingController(text: '0');
+  final _cost = TextEditingController();
+  final _ingredients = TextEditingController();
+  final _steps = TextEditingController();
+  final _tagInput = TextEditingController();
+  late final Set<String> _tags = {...widget.availableTags};
+  final Set<String> _selectedTags = {};
+  Uint8List? _imageBytes;
+  String _course = 'Entree';
+  int _ease = 2;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _description.dispose();
+    _servings.dispose();
+    _prep.dispose();
+    _cook.dispose();
+    _rest.dispose();
+    _cost.dispose();
+    _ingredients.dispose();
+    _steps.dispose();
+    _tagInput.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickPhoto() async {
+    try {
+      final result = await FilePicker.pickFiles(
+        type: FileType.image,
+        compressionQuality: 80,
+      );
+      if (result.isEmpty || !mounted) return;
+      final bytes = await result.single.xFile.readAsBytes();
+      if (bytes.length > 2 * 1024 * 1024) {
+        _showEditorMessage('Choose a photo smaller than 2 MB.');
+      } else {
+        setState(() => _imageBytes = bytes);
+      }
+    } on PlatformException catch (error) {
+      _showEditorMessage('Could not open the photo picker: ${error.message}');
+    } on MissingPluginException {
+      _showEditorMessage('Photo picking is not available on this platform.');
+    }
+  }
+
+  void _showEditorMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _addTag() {
+    final tag = _tagInput.text.trim();
+    if (tag.isEmpty) return;
+    setState(() {
+      _tags.add(tag);
+      _selectedTags.add(tag);
+      _tagInput.clear();
+    });
+  }
+
+  String? _requiredNumber(String? value, {required int min}) {
+    final number = int.tryParse(value ?? '');
+    if (number == null || number < min) {
+      return 'Enter a number of $min or more.';
+    }
+    return null;
+  }
+
+  void _saveRecipe() {
+    if (!_formKey.currentState!.validate()) return;
+    final recipe = Recipe(
+      id: 'custom-${DateTime.now().microsecondsSinceEpoch}',
+      name: _name.text.trim(),
+      category: _course,
+      description: _description.text.trim(),
+      icon: _iconForCourse(_course),
+      color: _colorForCourse(_course),
+      servings: int.parse(_servings.text),
+      prepMinutes: int.parse(_prep.text),
+      cookMinutes: int.parse(_cook.text),
+      restMinutes: int.parse(_rest.text),
+      costPerServing: double.parse(_cost.text),
+      ease: _ease,
+      ingredients: _ingredients.text
+          .split('\n')
+          .map((item) => item.trim())
+          .where((item) => item.isNotEmpty)
+          .toList(),
+      steps: _steps.text
+          .split('\n')
+          .map((item) => item.trim())
+          .where((item) => item.isNotEmpty)
+          .toList(),
+      tags: _selectedTags.toList(),
+      imageData: _imageBytes == null ? null : base64Encode(_imageBytes!),
+      isCustom: true,
+    );
+    Navigator.pop(
+      context,
+      RecipeDraft(
+        recipe: recipe,
+        newTags: _selectedTags.difference(widget.availableTags).toList(),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+    child: Form(
+      key: _formKey,
+      child: SingleChildScrollView(
+        key: const ValueKey('recipe-editor-list'),
+        padding: EdgeInsets.fromLTRB(
+          22,
+          8,
+          22,
+          24 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'New recipe',
+              style: Theme.of(context).textTheme.headlineSmall
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              key: const ValueKey('recipe-name-field'),
+              controller: _name,
+              decoration: const InputDecoration(
+                labelText: 'Recipe name',
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Enter a name.'
+                  : null,
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              initialValue: _course,
+              decoration: const InputDecoration(
+                labelText: 'Course',
+                border: OutlineInputBorder(),
+              ),
+              items: const ['Salad', 'Appetizer', 'Entree', 'Dessert']
+                  .map(
+                    (course) =>
+                        DropdownMenuItem(value: course, child: Text(course)),
+                  )
+                  .toList(),
+              onChanged: (value) => setState(() => _course = value ?? 'Entree'),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              key: const ValueKey('recipe-description-field'),
+              controller: _description,
+              decoration: const InputDecoration(
+                labelText: 'Short description',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: TextFormField(
+                    key: const ValueKey('recipe-servings-field'),
+                    controller: _servings,
+                    keyboardType: TextInputType.number,
+                    decoration: const InputDecoration(
+                      labelText: 'Serves',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) => _requiredNumber(value, min: 1),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: TextFormField(
+                    key: const ValueKey('recipe-price-field'),
+                    controller: _cost,
+                    keyboardType: const TextInputType.numberWithOptions(
+                      decimal: true,
+                    ),
+                    decoration: const InputDecoration(
+                      labelText: 'Price per serving (\$)',
+                      border: OutlineInputBorder(),
+                    ),
+                    validator: (value) {
+                      final cost = double.tryParse(value ?? '');
+                      if (cost == null || cost < 0) {
+                        return 'Enter a valid price.';
+                      }
+                      return null;
+                    },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                for (final field in [
+                  ('Prep min', _prep),
+                  ('Cook min', _cook),
+                  ('Rest min', _rest),
+                ]) ...[
+                  if (field != ('Prep min', _prep)) const SizedBox(width: 8),
+                  Expanded(
+                    child: TextFormField(
+                      key: ValueKey(
+                        'recipe-${field.$1.toLowerCase().replaceAll(' ', '-')}-field',
+                      ),
+                      controller: field.$2,
+                      keyboardType: TextInputType.number,
+                      decoration: InputDecoration(
+                        labelText: field.$1,
+                        border: const OutlineInputBorder(),
+                      ),
+                      validator: (value) => _requiredNumber(value, min: 0),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<int>(
+              initialValue: _ease,
+              decoration: const InputDecoration(
+                labelText: 'Difficulty',
+                border: OutlineInputBorder(),
+              ),
+              items: [
+                for (var level = 1; level <= 5; level++)
+                  DropdownMenuItem(
+                    value: level,
+                    child: Text(
+                      const [
+                        'Very easy',
+                        'Easy',
+                        'Moderate',
+                        'Involved',
+                        'Project',
+                      ][level - 1],
+                    ),
+                  ),
+              ],
+              onChanged: (value) => setState(() => _ease = value ?? 2),
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              key: const ValueKey('recipe-ingredients-field'),
+              controller: _ingredients,
+              minLines: 3,
+              maxLines: 6,
+              decoration: const InputDecoration(
+                labelText: 'Ingredients (one per line)',
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Add at least one ingredient.'
+                  : null,
+            ),
+            const SizedBox(height: 12),
+            TextFormField(
+              key: const ValueKey('recipe-steps-field'),
+              controller: _steps,
+              minLines: 3,
+              maxLines: 8,
+              decoration: const InputDecoration(
+                labelText: 'Method (one step per line)',
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) => value == null || value.trim().isEmpty
+                  ? 'Add at least one method step.'
+                  : null,
+            ),
+            const SizedBox(height: 16),
+            Text('Tags', style: Theme.of(context).textTheme.titleSmall),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('recipe-tag-field'),
+                    controller: _tagInput,
+                    decoration: const InputDecoration(
+                      hintText: 'Create a tag (e.g. Spanish)',
+                    ),
+                    onSubmitted: (_) => _addTag(),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Add tag',
+                  onPressed: _addTag,
+                  icon: const Icon(Icons.add_circle_outline),
+                ),
+              ],
+            ),
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final tag in _tags)
+                  FilterChip(
+                    label: Text(tag),
+                    selected: _selectedTags.contains(tag),
+                    onSelected: (selected) => setState(() {
+                      if (selected) {
+                        _selectedTags.add(tag);
+                      } else {
+                        _selectedTags.remove(tag);
+                      }
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            if (_imageBytes != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Image.memory(
+                  _imageBytes!,
+                  height: 160,
+                  fit: BoxFit.cover,
+                ),
+              ),
+            OutlinedButton.icon(
+              onPressed: _pickPhoto,
+              icon: const Icon(Icons.photo_outlined),
+              label: Text(_imageBytes == null ? 'Add photo' : 'Change photo'),
+            ),
+            const SizedBox(height: 14),
+            FilledButton(
+              onPressed: _saveRecipe,
+              child: const Text('Save recipe'),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+String _priceLevel(double cost) {
+  if (cost < 1) return '¢';
+  if (cost < 2) return '\$';
+  if (cost < 4) return '\$\$';
+  if (cost < 7) return '\$\$\$';
+  if (cost < 12) return '\$\$\$\$';
+  return '\$\$\$\$\$';
+}
+
+IconData _iconForCourse(String course) => switch (course) {
+  'Salad' => Icons.eco_outlined,
+  'Appetizer' => Icons.restaurant_menu,
+  'Dessert' => Icons.cake_outlined,
+  _ => Icons.restaurant,
+};
+
+Color _colorForCourse(String course) => switch (course) {
+  'Salad' => const Color(0xFF658B55),
+  'Appetizer' => const Color(0xFFE87967),
+  'Dessert' => const Color(0xFFD66E68),
+  _ => const Color(0xFFD49A37),
+};
 
 DateTime _dateOnly(DateTime date) => DateTime(date.year, date.month, date.day);
 
