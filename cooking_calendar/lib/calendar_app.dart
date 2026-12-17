@@ -23,6 +23,8 @@ class CookingCalendarApp extends StatelessWidget {
   );
 }
 
+enum _CalendarView { week, month }
+
 class CalendarPage extends StatefulWidget {
   const CalendarPage({super.key});
 
@@ -38,6 +40,7 @@ class _CalendarPageState extends State<CalendarPage> {
   final Map<String, List<DateTime>> _cookedDates = {};
   final Set<String> _completedMeals = {};
   final Set<String> _customTags = {};
+  _CalendarView _calendarView = _CalendarView.week;
   String? _courseFilter;
   String? _tagFilter;
   bool _sortByPriceDescending = false;
@@ -273,6 +276,17 @@ class _CalendarPageState extends State<CalendarPage> {
     (index) => _startOfWeek(_selectedDate).add(Duration(days: index)),
   );
 
+  List<DateTime> get _monthDays {
+    final firstOfMonth = DateTime(_selectedDate.year, _selectedDate.month);
+    final firstVisibleDay = firstOfMonth.subtract(
+      Duration(days: firstOfMonth.weekday - DateTime.monday),
+    );
+    return List.generate(
+      42,
+      (index) => firstVisibleDay.add(Duration(days: index)),
+    );
+  }
+
   String get _selectedKey => _dateKey(_selectedDate);
 
   List<PlannedMeal> get _selectedMeals =>
@@ -374,6 +388,23 @@ class _CalendarPageState extends State<CalendarPage> {
     }
   }
 
+  Future<void> _addRecipeToSelectedDay(Recipe recipe) async {
+    setState(() {
+      _plannedMeals
+          .putIfAbsent(_selectedKey, () => [])
+          .add(
+            PlannedMeal(
+              id: '${DateTime.now().microsecondsSinceEpoch}-${recipe.id}',
+              recipeId: recipe.id,
+            ),
+          );
+    });
+    await _saveState();
+    if (mounted) {
+      _showMessage('${recipe.name} added to this day.');
+    }
+  }
+
   String _novelty(String recipeId) {
     final dates = _cookedDates[recipeId] ?? const <DateTime>[];
     if (dates.isEmpty) return 'Not cooked yet';
@@ -468,9 +499,27 @@ class _CalendarPageState extends State<CalendarPage> {
     await _saveState();
   }
 
-  void _changeWeek(int offset) => setState(() {
-    _selectedDate = _selectedDate.add(Duration(days: offset * 7));
+  void _changeMonth(int offset) => setState(() {
+    final targetMonth = DateTime(
+      _selectedDate.year,
+      _selectedDate.month + offset,
+    );
+    final lastDay = DateTime(targetMonth.year, targetMonth.month + 1, 0).day;
+    final selectedDay = _selectedDate.day > lastDay
+        ? lastDay
+        : _selectedDate.day;
+    _selectedDate = DateTime(targetMonth.year, targetMonth.month, selectedDay);
   });
+
+  void _changePeriod(int offset) {
+    if (_calendarView == _CalendarView.month) {
+      _changeMonth(offset);
+    } else {
+      setState(() {
+        _selectedDate = _selectedDate.add(Duration(days: offset * 7));
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -486,7 +535,7 @@ class _CalendarPageState extends State<CalendarPage> {
                     padding: const EdgeInsets.fromLTRB(20, 18, 20, 32),
                     children: [
                       Text(
-                        'YOUR WEEK, WELL PLANNED',
+                        'Meals that fit.',
                         style: Theme.of(context).textTheme.labelMedium
                             ?.copyWith(
                               color: const Color(0xFF286354),
@@ -514,24 +563,85 @@ class _CalendarPageState extends State<CalendarPage> {
                                   ?.copyWith(fontWeight: FontWeight.w700),
                             ),
                           ),
+                          PopupMenuButton<_CalendarView>(
+                            key: const ValueKey('calendar-view-menu'),
+                            tooltip:
+                                'Calendar view: ${_calendarView == _CalendarView.week ? 'Week' : 'Month'}',
+                            initialValue: _calendarView,
+                            onSelected: (view) =>
+                                setState(() => _calendarView = view),
+                            itemBuilder: (context) => const [
+                              PopupMenuItem(
+                                value: _CalendarView.week,
+                                child: Text('Week view'),
+                              ),
+                              PopupMenuItem(
+                                value: _CalendarView.month,
+                                child: Text('Month view'),
+                              ),
+                            ],
+                            icon: Icon(
+                              _calendarView == _CalendarView.week
+                                  ? Icons.view_week_outlined
+                                  : Icons.calendar_month_outlined,
+                            ),
+                          ),
                           IconButton(
-                            tooltip: 'Previous week',
-                            onPressed: () => _changeWeek(-1),
+                            tooltip:
+                                'Previous ${_calendarView == _CalendarView.week ? 'week' : 'month'}',
+                            onPressed: () => _changePeriod(-1),
                             icon: const Icon(Icons.chevron_left),
                           ),
                           IconButton(
-                            tooltip: 'Next week',
-                            onPressed: () => _changeWeek(1),
+                            tooltip:
+                                'Next ${_calendarView == _CalendarView.week ? 'week' : 'month'}',
+                            onPressed: () => _changePeriod(1),
                             icon: const Icon(Icons.chevron_right),
                           ),
                         ],
                       ),
-                      Row(
-                        children: [
-                          for (final day in _weekDays)
-                            Expanded(child: _dayButton(day)),
-                        ],
-                      ),
+                      if (_calendarView == _CalendarView.month) ...[
+                        Row(
+                          children: [
+                            for (var weekday = 0; weekday < 7; weekday++)
+                              Expanded(
+                                child: Center(
+                                  child: Text(
+                                    MaterialLocalizations.of(context)
+                                        .narrowWeekdays[(weekday + 1) % 7],
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: const Color(0xFF66736D),
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        GridView.builder(
+                          key: const ValueKey('month-calendar'),
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          itemCount: _monthDays.length,
+                          gridDelegate:
+                              const SliverGridDelegateWithFixedCrossAxisCount(
+                                crossAxisCount: 7,
+                                mainAxisExtent: 40,
+                              ),
+                          itemBuilder: (context, index) =>
+                              _monthDayButton(_monthDays[index]),
+                        ),
+                      ] else
+                        Row(
+                          children: [
+                            for (final day in _weekDays)
+                              Expanded(child: _weekDayButton(day)),
+                          ],
+                        ),
                       const SizedBox(height: 28),
                       Row(
                         children: [
@@ -567,23 +677,12 @@ class _CalendarPageState extends State<CalendarPage> {
                       ),
                       const SizedBox(height: 12),
                       if (_selectedMeals.isEmpty)
-                        Container(
-                          padding: const EdgeInsets.all(18),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE9EFE9),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Row(
-                            children: [
-                              Icon(
-                                Icons.add_circle_outline,
-                                color: Color(0xFF286354),
-                              ),
-                              SizedBox(width: 12),
-                              Expanded(
-                                child: Text('Add any recipes to this day.'),
-                              ),
-                            ],
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: Text(
+                            'Add any recipes to this day.',
+                            style: Theme.of(context).textTheme.bodyMedium
+                                ?.copyWith(color: const Color(0xFF66736D)),
                           ),
                         )
                       else
@@ -728,6 +827,7 @@ class _CalendarPageState extends State<CalendarPage> {
                               novelty: _novelty(item.id),
                               onTap: () => _showDetails(item),
                               onEdit: () => _editRecipe(item),
+                              onAddToDay: () => _addRecipeToSelectedDay(item),
                             ),
                           ),
                     ],
@@ -738,54 +838,117 @@ class _CalendarPageState extends State<CalendarPage> {
     );
   }
 
-  Widget _dayButton(DateTime date) {
+  Widget _monthDayButton(DateTime date) {
+    final selected = _dateKey(date) == _selectedKey;
+    final inMonth = date.month == _selectedDate.month;
+    final isToday = _dateKey(date) == _dateKey(_today);
+    final hasMeal = _plannedMeals.containsKey(_dateKey(date));
+    return Padding(
+      padding: const EdgeInsets.all(2),
+      child: Tooltip(
+        message: MaterialLocalizations.of(context).formatFullDate(date),
+        child: InkWell(
+          key: ValueKey('calendar-day-${_dateKey(date)}'),
+          borderRadius: BorderRadius.circular(9),
+          onTap: () => setState(() => _selectedDate = date),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            decoration: BoxDecoration(
+              color: selected ? const Color(0xFF286354) : Colors.transparent,
+              borderRadius: BorderRadius.circular(9),
+              border: isToday && !selected
+                  ? Border.all(color: const Color(0xFF286354))
+                  : null,
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  '${date.day}',
+                  style: TextStyle(
+                    color: selected
+                        ? Colors.white
+                        : inMonth
+                        ? const Color(0xFF20352F)
+                        : const Color(0xFFA8B0AA),
+                    fontWeight: selected || isToday
+                        ? FontWeight.w700
+                        : FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Container(
+                  width: 4,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: hasMeal
+                        ? (selected
+                              ? const Color(0xFFF2C66D)
+                              : const Color(0xFF286354))
+                        : Colors.transparent,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _weekDayButton(DateTime date) {
     final selected = _dateKey(date) == _selectedKey;
     final hasMeal = _plannedMeals.containsKey(_dateKey(date));
     final weekday = MaterialLocalizations.of(context)
         .narrowWeekdays[date.weekday % 7];
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(10),
-        onTap: () => setState(() => _selectedDate = date),
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          padding: const EdgeInsets.symmetric(vertical: 9),
-          decoration: BoxDecoration(
-            color: selected ? const Color(0xFF286354) : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Column(
-            children: [
-              Text(
-                weekday,
-                style: TextStyle(
-                  color: selected ? Colors.white70 : const Color(0xFF66736D),
-                  fontSize: 12,
+      child: Tooltip(
+        message: MaterialLocalizations.of(context).formatFullDate(date),
+        child: InkWell(
+          key: ValueKey('week-calendar-day-${_dateKey(date)}'),
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => setState(() => _selectedDate = date),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.symmetric(vertical: 9),
+            decoration: BoxDecoration(
+              color: selected ? const Color(0xFF286354) : Colors.transparent,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Column(
+              children: [
+                Text(
+                  weekday,
+                  style: TextStyle(
+                    color: selected ? Colors.white70 : const Color(0xFF66736D),
+                    fontSize: 12,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 5),
-              Text(
-                '${date.day}',
-                style: TextStyle(
-                  color: selected ? Colors.white : const Color(0xFF20352F),
-                  fontWeight: FontWeight.w700,
+                const SizedBox(height: 5),
+                Text(
+                  '${date.day}',
+                  style: TextStyle(
+                    color: selected ? Colors.white : const Color(0xFF20352F),
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 5),
-              Container(
-                width: 5,
-                height: 5,
-                decoration: BoxDecoration(
-                  color: hasMeal
-                      ? (selected
-                            ? const Color(0xFFF2C66D)
-                            : const Color(0xFF286354))
-                      : Colors.transparent,
-                  shape: BoxShape.circle,
+                const SizedBox(height: 5),
+                Container(
+                  width: 5,
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: hasMeal
+                        ? (selected
+                              ? const Color(0xFFF2C66D)
+                              : const Color(0xFF286354))
+                        : Colors.transparent,
+                    shape: BoxShape.circle,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -901,6 +1064,7 @@ class RecipeTile extends StatelessWidget {
     required this.novelty,
     required this.onTap,
     this.onEdit,
+    this.onAddToDay,
     super.key,
   });
 
@@ -908,6 +1072,7 @@ class RecipeTile extends StatelessWidget {
   final String novelty;
   final VoidCallback onTap;
   final VoidCallback? onEdit;
+  final VoidCallback? onAddToDay;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -952,6 +1117,18 @@ class RecipeTile extends StatelessWidget {
                     style: Theme.of(context).textTheme.labelSmall
                         ?.copyWith(color: const Color(0xFF286354)),
                   ),
+                  if (onAddToDay != null) ...[
+                    const SizedBox(height: 6),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        key: ValueKey('add-to-day-${recipe.id}'),
+                        onPressed: onAddToDay,
+                        icon: const Icon(Icons.add, size: 18),
+                        label: const Text('Add to day'),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
@@ -1020,6 +1197,7 @@ class TimeGauge extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const timeScaleMinutes = 240;
     final serveBreakdown = _timeBreakdown(recipe, includeRest: true);
     final activeBreakdown = _timeBreakdown(recipe, includeRest: false);
     return Column(
@@ -1044,7 +1222,7 @@ class TimeGauge extends StatelessWidget {
         ClipRRect(
           borderRadius: BorderRadius.circular(5),
           child: LinearProgressIndicator(
-            value: (recipe.totalMinutes / 240).clamp(0.0, 1.0),
+            value: (recipe.totalMinutes / timeScaleMinutes).clamp(0.0, 1.0),
             minHeight: compact ? 4 : 7,
             backgroundColor: const Color(0xFFE5EAE5),
             color: recipe.color,
@@ -1092,7 +1270,7 @@ class TimeGauge extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(5),
             child: LinearProgressIndicator(
-              value: (recipe.activeMinutes / 90).clamp(0.0, 1.0),
+              value: (recipe.activeMinutes / timeScaleMinutes).clamp(0.0, 1.0),
               minHeight: 7,
               backgroundColor: const Color(0xFFE5EAE5),
               color: recipe.color,

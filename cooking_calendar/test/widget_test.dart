@@ -16,6 +16,10 @@ void main() {
   });
 
   testWidgets('plans a recipe and records it as cooked', (tester) async {
+    tester.view.physicalSize = const Size(800, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const CookingCalendarApp());
     await tester.pumpAndSettle();
 
@@ -29,24 +33,138 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('1 meal planned'), findsOneWidget);
-    expect(find.text('Mark as cooked'), findsOneWidget);
-    await tester.tap(find.text('Mark as cooked'));
+    final markAsCooked = find.text('Mark as cooked');
+    expect(markAsCooked, findsOneWidget);
+    await tester.tap(markAsCooked);
     await tester.pumpAndSettle();
 
     expect(find.textContaining('Cooked today'), findsWidgets);
     expect(find.text('Cooked'), findsOneWidget);
   });
 
+  testWidgets('defaults to week view and can switch to month view', (
+    tester,
+  ) async {
+    await tester.pumpWidget(const CookingCalendarApp());
+    await tester.pumpAndSettle();
+
+    final localizations = MaterialLocalizations.of(
+      tester.element(find.byTooltip('Calendar view: Week')),
+    );
+    final now = DateTime.now();
+    final nextWeek = DateTime(now.year, now.month, now.day + 7);
+    expect(find.text('Meals that fit.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('month-calendar')), findsNothing);
+    expect(find.byTooltip('Next week'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Next week'));
+    await tester.pumpAndSettle();
+    expect(find.text(localizations.formatFullDate(nextWeek)), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Calendar view: Week'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Month view'));
+    await tester.pumpAndSettle();
+
+    final calendar = find.byKey(const ValueKey('month-calendar'));
+    expect(calendar, findsOneWidget);
+    expect(
+      find.descendant(of: calendar, matching: find.byType(InkWell)),
+      findsNWidgets(42),
+    );
+    expect(find.text('Add any recipes to this day.'), findsOneWidget);
+    expect(find.byIcon(Icons.add_circle_outline), findsNothing);
+
+    final nextMonth = DateTime(nextWeek.year, nextWeek.month + 1);
+    await tester.tap(find.byTooltip('Next month'));
+    await tester.pumpAndSettle();
+    expect(find.text(localizations.formatMonthYear(nextMonth)), findsOneWidget);
+  });
+
+  testWidgets('adds a recipe to the selected day from the library', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const CookingCalendarApp());
+    await tester.pumpAndSettle();
+
+    final addToDay = find.byKey(const ValueKey('add-to-day-spaghetti'));
+    expect(addToDay, findsOneWidget);
+    await tester.ensureVisible(addToDay);
+    await tester.tap(addToDay);
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Spaghetti & meatballs added to this day.'),
+      findsOneWidget,
+    );
+    final preferences = await SharedPreferences.getInstance();
+    expect(
+      preferences.getString('cookingCalendarData'),
+      contains('"recipeId":"spaghetti"'),
+    );
+  });
+
+  testWidgets('uses the same scale for equal active and total times', (
+    tester,
+  ) async {
+    Recipe recipe(String id, int minutes) => Recipe(
+      id: id,
+      name: id,
+      category: 'Salad',
+      description: '',
+      icon: Icons.eco_outlined,
+      color: const Color(0xFF658B55),
+      servings: 2,
+      prepMinutes: minutes,
+      cookMinutes: 0,
+      restMinutes: 0,
+      costPerServing: 1,
+      ease: 1,
+      ingredients: const [],
+      steps: const [],
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Column(
+            children: [
+              TimeGauge(recipe: recipe('spaghetti', 45)),
+              TimeGauge(recipe: recipe('caesar', 15)),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final bars = tester
+        .widgetList<LinearProgressIndicator>(
+          find.byType(LinearProgressIndicator),
+        )
+        .toList();
+    expect(bars, hasLength(4));
+    expect(bars[0].value, bars[1].value);
+    expect(bars[2].value, bars[3].value);
+    expect(bars[0].value, closeTo(3 * bars[2].value!, 0.0001));
+  });
+
   testWidgets('allows multiple recipes on the same day', (tester) async {
     await tester.pumpWidget(const CookingCalendarApp());
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Add meal'));
+    final addMeal = find.text('Add meal');
+    await tester.ensureVisible(addMeal);
+    await tester.tap(addMeal);
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('picker-shrimp-cocktail')));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Add meal'));
+    await tester.ensureVisible(addMeal);
+    await tester.tap(addMeal);
     await tester.pumpAndSettle();
     final jelloOption = find.byKey(const ValueKey('picker-jello'));
     await tester.ensureVisible(jelloOption);
