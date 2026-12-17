@@ -64,11 +64,11 @@ void main() {
     await tester.pumpWidget(const CookingCalendarApp());
     await tester.pumpAndSettle();
 
-    final priceSort = find.byKey(const ValueKey('price-sort'));
-    await tester.ensureVisible(priceSort);
-    await tester.tap(priceSort);
+    final filterMenu = find.byKey(const ValueKey('library-filter-menu'));
+    await tester.ensureVisible(filterMenu);
+    await tester.tap(filterMenu);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Price: most to least'));
+    await tester.tap(find.text('Most to least'));
     await tester.pumpAndSettle();
     expect(
       tester
@@ -77,9 +77,8 @@ void main() {
       ['shrimp-cocktail', 'spaghetti', 'caesar', 'jello'],
     );
 
-    final courseFilter = find.byKey(const ValueKey('course-filter'));
-    await tester.ensureVisible(courseFilter);
-    await tester.tap(courseFilter);
+    await tester.ensureVisible(filterMenu);
+    await tester.tap(filterMenu);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Appetizer').last);
     await tester.pumpAndSettle();
@@ -144,16 +143,36 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Pan con tomate'), findsOneWidget);
-    expect(find.text('Spanish'), findsWidgets);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pumpWidget(const CookingCalendarApp());
     await tester.pumpAndSettle();
     expect(find.text('Pan con tomate'), findsOneWidget);
 
-    final spanishFilter = find.widgetWithText(FilterChip, 'Spanish');
-    await tester.ensureVisible(spanishFilter);
-    await tester.tap(spanishFilter);
+    final editButton = find.byTooltip('Edit recipe: Pan con tomate');
+    await tester.ensureVisible(editButton);
+    await tester.tap(editButton);
+    await tester.pumpAndSettle();
+    await fill(
+      find.byKey(const ValueKey('recipe-name-field')),
+      'Pan con tomato',
+    );
+    final saveChanges = find.text('Save changes');
+    await tester.ensureVisible(saveChanges);
+    await tester.tap(saveChanges);
+    await tester.pumpAndSettle();
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const CookingCalendarApp());
+    await tester.pumpAndSettle();
+    expect(find.text('Pan con tomato'), findsOneWidget);
+    expect(find.text('Pan con tomate'), findsNothing);
+
+    final filterMenu = find.byKey(const ValueKey('library-filter-menu'));
+    await tester.ensureVisible(filterMenu);
+    await tester.tap(filterMenu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Spanish').last);
     await tester.pumpAndSettle();
     expect(find.text('1 of 5 recipes'), findsOneWidget);
   });

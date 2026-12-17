@@ -282,6 +282,40 @@ class _CalendarPageState extends State<CalendarPage> {
     return filtered;
   }
 
+  PopupMenuItem<String> _filterMenuItem(
+    String value,
+    String label,
+    bool selected,
+  ) => PopupMenuItem(
+    value: value,
+    child: Row(
+      children: [
+        SizedBox(
+          width: 24,
+          child: selected ? const Icon(Icons.check, size: 18) : null,
+        ),
+        Text(label),
+      ],
+    ),
+  );
+
+  void _selectLibraryOption(String option) {
+    setState(() {
+      if (option.startsWith('course:')) {
+        final course = option.substring('course:'.length);
+        _courseFilter = course == 'All courses' ? null : course;
+      } else if (option == 'price:ascending') {
+        _sortByPriceDescending = false;
+      } else if (option == 'price:descending') {
+        _sortByPriceDescending = true;
+      } else if (option == 'tag:clear') {
+        _tagFilter = null;
+      } else if (option.startsWith('tag:')) {
+        _tagFilter = utf8.decode(base64Decode(option.substring('tag:'.length)));
+      }
+    });
+  }
+
   Future<void> _chooseRecipe() async {
     final recipe = await showModalBottomSheet<Recipe>(
       context: context,
@@ -340,15 +374,18 @@ class _CalendarPageState extends State<CalendarPage> {
     return 'Ready for a repeat';
   }
 
-  void _showDetails(Recipe recipe) => showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
-    builder: (context) => FractionallySizedBox(
-      heightFactor: 0.88,
-      child: RecipeDetails(recipe: recipe, novelty: _novelty(recipe.id)),
-    ),
-  );
+  Future<void> _showDetails(Recipe recipe) async {
+    final shouldEdit = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.88,
+        child: RecipeDetails(recipe: recipe, novelty: _novelty(recipe.id)),
+      ),
+    );
+    if (shouldEdit == true && mounted) await _editRecipe(recipe);
+  }
 
   Future<void> _createRecipe() async {
     final result = await showModalBottomSheet<RecipeDraft>(
@@ -363,6 +400,25 @@ class _CalendarPageState extends State<CalendarPage> {
     if (result == null || !mounted) return;
     setState(() {
       _recipes.add(result.recipe);
+      _customTags.addAll(result.newTags);
+    });
+    await _saveState();
+  }
+
+  Future<void> _editRecipe(Recipe recipe) async {
+    final result = await showModalBottomSheet<RecipeDraft>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) => FractionallySizedBox(
+        heightFactor: 0.94,
+        child: RecipeEditor(availableTags: _customTags, initialRecipe: recipe),
+      ),
+    );
+    if (result == null || !mounted) return;
+    setState(() {
+      final index = _recipes.indexWhere((item) => item.id == recipe.id);
+      if (index >= 0) _recipes[index] = result.recipe;
       _customTags.addAll(result.newTags);
     });
     await _saveState();
@@ -554,79 +610,84 @@ class _CalendarPageState extends State<CalendarPage> {
                             ?.copyWith(color: const Color(0xFF66736D)),
                       ),
                       const SizedBox(height: 10),
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 8,
-                        children: [
-                          DropdownButton<String>(
-                            key: const ValueKey('course-filter'),
-                            value: _courseFilter ?? 'All courses',
-                            items:
-                                [
-                                      'All courses',
-                                      'Salad',
-                                      'Appetizer',
-                                      'Entree',
-                                      'Dessert',
-                                    ]
-                                    .map(
-                                      (course) => DropdownMenuItem(
-                                        value: course,
-                                        child: Text(course),
-                                      ),
-                                    )
-                                    .toList(),
-                            onChanged: (value) => setState(
-                              () => _courseFilter = value == 'All courses'
-                                  ? null
-                                  : value,
-                            ),
+                      PopupMenuButton<String>(
+                        key: const ValueKey('library-filter-menu'),
+                        tooltip: 'Filter and sort recipes',
+                        onSelected: _selectLibraryOption,
+                        itemBuilder: (context) => [
+                          const PopupMenuItem<String>(
+                            enabled: false,
+                            height: 34,
+                            child: Text('Course'),
                           ),
-                          DropdownButton<bool>(
-                            key: const ValueKey('price-sort'),
-                            value: _sortByPriceDescending,
-                            items: const [
-                              DropdownMenuItem(
-                                value: false,
-                                child: Text('Price: least to most'),
-                              ),
-                              DropdownMenuItem(
-                                value: true,
-                                child: Text('Price: most to least'),
-                              ),
-                            ],
-                            onChanged: (value) => setState(
-                              () => _sortByPriceDescending = value ?? false,
+                          for (final course in [
+                            'All courses',
+                            'Salad',
+                            'Appetizer',
+                            'Entree',
+                            'Dessert',
+                          ])
+                            _filterMenuItem(
+                              'course:$course',
+                              course,
+                              (_courseFilter ?? 'All courses') == course,
                             ),
+                          const PopupMenuItem<String>(
+                            enabled: false,
+                            height: 34,
+                            child: Text('Estimated cost order'),
                           ),
-                        ],
-                      ),
-                      if (_customTags.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          'Filter by tag',
-                          style: Theme.of(context).textTheme.labelMedium,
-                        ),
-                        Wrap(
-                          spacing: 6,
-                          children: [
-                            FilterChip(
-                              label: const Text('All tags'),
-                              selected: _tagFilter == null,
-                              onSelected: (_) =>
-                                  setState(() => _tagFilter = null),
+                          _filterMenuItem(
+                            'price:ascending',
+                            'Least to most',
+                            !_sortByPriceDescending,
+                          ),
+                          _filterMenuItem(
+                            'price:descending',
+                            'Most to least',
+                            _sortByPriceDescending,
+                          ),
+                          if (_customTags.isNotEmpty) ...[
+                            const PopupMenuItem<String>(
+                              enabled: false,
+                              height: 34,
+                              child: Text('Tag'),
+                            ),
+                            _filterMenuItem(
+                              'tag:clear',
+                              'All tags',
+                              _tagFilter == null,
                             ),
                             for (final tag in _customTags)
-                              FilterChip(
-                                label: Text(tag),
-                                selected: _tagFilter == tag,
-                                onSelected: (selected) => setState(
-                                  () => _tagFilter = selected ? tag : null,
-                                ),
+                              _filterMenuItem(
+                                'tag:${base64Encode(utf8.encode(tag))}',
+                                tag,
+                                _tagFilter == tag,
                               ),
                           ],
+                        ],
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 9,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            border: Border.all(color: const Color(0xFFE1E7E1)),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.tune, size: 18),
+                              SizedBox(width: 8),
+                              Text('Filter & sort'),
+                              SizedBox(width: 4),
+                              Icon(Icons.arrow_drop_down),
+                            ],
+                          ),
                         ),
-                      ],
+                      ),
                       const SizedBox(height: 8),
                       if (_filteredRecipes.isEmpty)
                         const Padding(
@@ -641,6 +702,9 @@ class _CalendarPageState extends State<CalendarPage> {
                               recipe: item,
                               novelty: _novelty(item.id),
                               onTap: () => _showDetails(item),
+                              onEdit: item.isCustom
+                                  ? () => _editRecipe(item)
+                                  : null,
                             ),
                           ),
                     ],
@@ -774,7 +838,7 @@ class _PlannedMeal extends StatelessWidget {
             const SizedBox(width: 16),
             _Metric(
               icon: Icons.payments_outlined,
-              label: '${_priceLevel(recipe.costPerServing)} / serving',
+              label: 'Est. cost ${_priceLevel(recipe.costPerServing)}',
             ),
           ],
         ),
@@ -813,12 +877,14 @@ class RecipeTile extends StatelessWidget {
     required this.recipe,
     required this.novelty,
     required this.onTap,
+    this.onEdit,
     super.key,
   });
 
   final Recipe recipe;
   final String novelty;
   final VoidCallback onTap;
+  final VoidCallback? onEdit;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -844,7 +910,7 @@ class RecipeTile extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    '${recipe.category} · Serves ${recipe.servings} · ${_priceLevel(recipe.costPerServing)} / serving',
+                    '${recipe.category} · Serves ${recipe.servings} · Est. cost ${_priceLevel(recipe.costPerServing)}',
                     style: Theme.of(context).textTheme.bodySmall
                         ?.copyWith(color: const Color(0xFF66736D)),
                   ),
@@ -867,6 +933,13 @@ class RecipeTile extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
+            if (onEdit != null)
+              IconButton(
+                key: ValueKey('edit-recipe-${recipe.id}'),
+                tooltip: 'Edit recipe: ${recipe.name}',
+                onPressed: onEdit,
+                icon: const Icon(Icons.edit_outlined),
+              ),
             const Icon(Icons.chevron_right, color: Color(0xFF66736D)),
           ],
         ),
@@ -986,6 +1059,16 @@ class TimeGauge extends StatelessWidget {
           style: Theme.of(context).textTheme.bodySmall
               ?.copyWith(color: const Color(0xFF66736D)),
         ),
+        const SizedBox(height: 7),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(5),
+          child: LinearProgressIndicator(
+            value: (recipe.activeMinutes / 90).clamp(0.0, 1.0),
+            minHeight: 7,
+            backgroundColor: const Color(0xFFE5EAE5),
+            color: recipe.color,
+          ),
+        ),
       ],
     ],
   );
@@ -1032,7 +1115,7 @@ class RecipeDetails extends StatelessWidget {
         children: [
           _DetailMetric(label: 'Serves', value: '${recipe.servings} people'),
           _DetailMetric(
-            label: 'Price per serving',
+            label: 'Estimated cost',
             value: _priceLevel(recipe.costPerServing),
           ),
           _DetailMetric(label: 'Difficulty', value: recipe.easeLabel),
@@ -1099,6 +1182,14 @@ class RecipeDetails extends StatelessWidget {
             ],
           ),
         ),
+      if (recipe.isCustom) ...[
+        const SizedBox(height: 18),
+        FilledButton.icon(
+          onPressed: () => Navigator.pop(context, true),
+          icon: const Icon(Icons.edit_outlined),
+          label: const Text('Edit recipe'),
+        ),
+      ],
     ],
   );
 }
@@ -1244,9 +1335,14 @@ class RecipeDraft {
 }
 
 class RecipeEditor extends StatefulWidget {
-  const RecipeEditor({required this.availableTags, super.key});
+  const RecipeEditor({
+    required this.availableTags,
+    this.initialRecipe,
+    super.key,
+  });
 
   final Set<String> availableTags;
+  final Recipe? initialRecipe;
 
   @override
   State<RecipeEditor> createState() => _RecipeEditorState();
@@ -1269,6 +1365,29 @@ class _RecipeEditorState extends State<RecipeEditor> {
   Uint8List? _imageBytes;
   String _course = 'Entree';
   int _ease = 2;
+
+  @override
+  void initState() {
+    super.initState();
+    final recipe = widget.initialRecipe;
+    if (recipe == null) return;
+    _name.text = recipe.name;
+    _description.text = recipe.description;
+    _servings.text = '${recipe.servings}';
+    _prep.text = '${recipe.prepMinutes}';
+    _cook.text = '${recipe.cookMinutes}';
+    _rest.text = '${recipe.restMinutes}';
+    _cost.text = '${recipe.costPerServing}';
+    _ingredients.text = recipe.ingredients.join('\n');
+    _steps.text = recipe.steps.join('\n');
+    _course = recipe.category;
+    _ease = recipe.ease;
+    _selectedTags.addAll(recipe.tags);
+    _tags.addAll(recipe.tags);
+    if (recipe.imageData != null) {
+      _imageBytes = base64Decode(recipe.imageData!);
+    }
+  }
 
   @override
   void dispose() {
@@ -1330,8 +1449,9 @@ class _RecipeEditorState extends State<RecipeEditor> {
 
   void _saveRecipe() {
     if (!_formKey.currentState!.validate()) return;
+    final original = widget.initialRecipe;
     final recipe = Recipe(
-      id: 'custom-${DateTime.now().microsecondsSinceEpoch}',
+      id: original?.id ?? 'custom-${DateTime.now().microsecondsSinceEpoch}',
       name: _name.text.trim(),
       category: _course,
       description: _description.text.trim(),
@@ -1382,7 +1502,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Text(
-              'New recipe',
+              widget.initialRecipe == null ? 'New recipe' : 'Edit recipe',
               style: Theme.of(context).textTheme.headlineSmall
                   ?.copyWith(fontWeight: FontWeight.w700),
             ),
@@ -1446,7 +1566,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
                       decimal: true,
                     ),
                     decoration: const InputDecoration(
-                      labelText: 'Price per serving (\$)',
+                      labelText: 'Estimated cost (\$)',
                       border: OutlineInputBorder(),
                     ),
                     validator: (value) {
@@ -1594,7 +1714,9 @@ class _RecipeEditorState extends State<RecipeEditor> {
             const SizedBox(height: 14),
             FilledButton(
               onPressed: _saveRecipe,
-              child: const Text('Save recipe'),
+              child: Text(
+                widget.initialRecipe == null ? 'Save recipe' : 'Save changes',
+              ),
             ),
           ],
         ),
