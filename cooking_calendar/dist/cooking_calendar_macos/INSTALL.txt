@@ -1,0 +1,9 @@
+Cooking Calendar - macOS preview
+
+1. Open Cooking_Calendar_macOS.dmg.
+2. Drag Cooking Calendar to Applications.
+3. Eject the disk image, then open Cooking Calendar from Applications.
+
+This preview is not signed or notarized. The first time you open it, Control-click
+Cooking Calendar in Applications, choose Open, then confirm the prompt. App data
+is stored locally on this Mac.

@@ -1,0 +1,70 @@
+name: Build macOS preview
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'cooking_calendar/**'
+      - '.github/workflows/build-macos.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.3'
+          channel: stable
+          cache: true
+
+      - name: Get dependencies
+        working-directory: cooking_calendar
+        run: flutter pub get
+
+      - name: Build macOS app
+        working-directory: cooking_calendar
+        run: flutter build macos --release --no-codesign
+
+      - name: Package disk image
+        working-directory: cooking_calendar
+        run: |
+          set -euo pipefail
+          app_path="build/macos/Build/Products/Release/cooking_calendar.app"
+          test -d "$app_path"
+          staging_dir="$(mktemp -d)"
+          trap 'rm -rf "$staging_dir"' EXIT
+          mkdir -p dist
+          ditto "$app_path" "$staging_dir/Cooking Calendar.app"
+          ln -s /Applications "$staging_dir/Applications"
+          hdiutil create \
+            -volname "Cooking Calendar" \
+            -srcfolder "$staging_dir" \
+            -ov \
+            -format UDZO \
+            dist/Cooking_Calendar_macOS.dmg
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Cooking_Calendar_macOS
+          path: cooking_calendar/dist/Cooking_Calendar_macOS.dmg
+          if-no-files-found: error
+
+      - name: Add disk image to dist
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add cooking_calendar/dist/Cooking_Calendar_macOS.dmg
+          if git diff --cached --quiet; then
+            echo "The macOS disk image is already up to date."
+            exit 0
+          fi
+          git commit -m "Add macOS preview build" -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+          git push origin "HEAD:${GITHUB_REF_NAME}"

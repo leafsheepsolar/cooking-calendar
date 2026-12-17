@@ -24,10 +24,18 @@ prompts you, allow that app to install unknown apps, return to the APK, and tap
 This preview APK is signed with a development key and is not a Play Store
 release. Uninstalling it removes its locally saved data.
 
+### macOS
+
+Download [Cooking_Calendar_macOS.dmg](dist/Cooking_Calendar_macOS.dmg), open
+the disk image, and drag Cooking Calendar to Applications. This preview is not
+signed or notarized. The first time you open it, Control-click the app, choose
+**Open**, then confirm the prompt. Recipes and meal plans are stored locally.
+
 ## Distribution files
 
 - [Windows installation notes](dist/cooking_calendar_windows_portable/README.txt)
 - [Android installation notes](dist/cooking_calendar_android/INSTALL.txt)
+- [macOS installation notes](dist/cooking_calendar_macos/INSTALL.txt)
 
 ## Development
 
