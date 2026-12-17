@@ -30,7 +30,7 @@ jobs:
 
       - name: Build macOS app
         working-directory: cooking_calendar
-        run: flutter build macos --release --no-codesign
+        run: flutter build macos --release
 
       - name: Package disk image
         working-directory: cooking_calendar
