@@ -9,8 +9,11 @@ locally on the device; they do not sync between devices.
 ### Windows
 
 Download the [portable Windows ZIP](dist/cooking_calendar_windows_portable.zip),
-extract the **entire** ZIP to a folder, then double-click `cooking_calendar.exe`.
-Keep the executable, `flutter_windows.dll`, and `data` folder together.
+install the [Microsoft Visual C++ 2015-2022 Redistributable (x64)](https://aka.ms/vs/17/release/vc_redist.x64.exe)
+if it is not already installed, then extract the **entire** ZIP to a folder
+and double-click `cooking_calendar.exe`. Keep the executable,
+`flutter_windows.dll`, and `data` folder together. Do not download individual
+DLL files from third-party sites.
 
 This is a debug preview build and is not optimized.
 
