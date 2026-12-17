@@ -7,8 +7,6 @@ import 'package:flutter/services.dart'
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-void main() => runApp(const CookingCalendarApp());
-
 class CookingCalendarApp extends StatelessWidget {
   const CookingCalendarApp({super.key});
 
@@ -76,6 +74,7 @@ class _CalendarPageState extends State<CalendarPage> {
         'Chill the sauce for at least 30 minutes so the flavors blend.',
         'Serve the chilled shrimp around a bowl of cocktail sauce with lemon wedges.',
       ],
+      tags: ['Seafood', 'Make-ahead'],
     ),
     Recipe(
       id: 'jello',
@@ -100,6 +99,7 @@ class _CalendarPageState extends State<CalendarPage> {
         'Stir in cold water and pour into a serving dish.',
         'Refrigerate until set, about 4 hours.',
       ],
+      tags: ['No-bake', 'Make-ahead'],
     ),
     Recipe(
       id: 'spaghetti',
@@ -127,6 +127,7 @@ class _CalendarPageState extends State<CalendarPage> {
         'Add pasta sauce to the skillet and simmer for 10 minutes, until hot.',
         'Serve over drained spaghetti with Parmesan.',
       ],
+      tags: ['Comfort food', 'Family-friendly'],
     ),
     Recipe(
       id: 'caesar',
@@ -153,6 +154,7 @@ class _CalendarPageState extends State<CalendarPage> {
         'Toss with Caesar dressing, croutons and Parmesan.',
         'Finish with lemon and serve right away.',
       ],
+      tags: ['Quick', 'Side dish'],
     ),
   ];
 
@@ -182,7 +184,7 @@ class _CalendarPageState extends State<CalendarPage> {
         if (data is! Map<String, dynamic>) {
           throw const FormatException('Saved calendar data is not an object.');
         }
-        final customRecipes = (data['recipes'] as List<dynamic>)
+        final savedRecipes = (data['recipes'] as List<dynamic>)
             .map((item) => Recipe.fromJson(item as Map<String, dynamic>))
             .toList();
         final savedPlans = <String, List<PlannedMeal>>{};
@@ -203,7 +205,16 @@ class _CalendarPageState extends State<CalendarPage> {
         final savedCompletedMeals = (data['completedMeals'] as List<dynamic>)
             .cast<String>();
         setState(() {
-          _recipes.addAll(customRecipes);
+          for (final savedRecipe in savedRecipes) {
+            final index = _recipes.indexWhere(
+              (recipe) => recipe.id == savedRecipe.id,
+            );
+            if (index == -1) {
+              _recipes.add(savedRecipe);
+            } else {
+              _recipes[index] = savedRecipe;
+            }
+          }
           _plannedMeals.addAll(savedPlans);
           _cookedDates.addAll(savedCookedDates);
           _customTags.addAll(savedTags);
@@ -221,7 +232,7 @@ class _CalendarPageState extends State<CalendarPage> {
   Future<void> _saveState() async {
     final data = {
       'recipes': _recipes
-          .where((recipe) => recipe.isCustom)
+          .where((recipe) => recipe.isUserModified)
           .map((recipe) => recipe.toJson())
           .toList(),
       'plans': _plannedMeals.map(
@@ -266,6 +277,11 @@ class _CalendarPageState extends State<CalendarPage> {
 
   List<PlannedMeal> get _selectedMeals =>
       _plannedMeals[_selectedKey] ?? const <PlannedMeal>[];
+
+  Set<String> get _availableTags => {
+    ..._customTags,
+    for (final recipe in _recipes) ...recipe.tags,
+  };
 
   List<Recipe> get _filteredRecipes {
     final filtered = _recipes.where((recipe) {
@@ -381,7 +397,12 @@ class _CalendarPageState extends State<CalendarPage> {
       showDragHandle: true,
       builder: (context) => FractionallySizedBox(
         heightFactor: 0.88,
-        child: RecipeDetails(recipe: recipe, novelty: _novelty(recipe.id)),
+        child: SafeArea(
+          top: false,
+          left: false,
+          right: false,
+          child: RecipeDetails(recipe: recipe, novelty: _novelty(recipe.id)),
+        ),
       ),
     );
     if (shouldEdit == true && mounted) await _editRecipe(recipe);
@@ -394,7 +415,7 @@ class _CalendarPageState extends State<CalendarPage> {
       showDragHandle: true,
       builder: (context) => FractionallySizedBox(
         heightFactor: 0.94,
-        child: RecipeEditor(availableTags: _customTags),
+        child: RecipeEditor(availableTags: _availableTags),
       ),
     );
     if (result == null || !mounted) return;
@@ -412,7 +433,10 @@ class _CalendarPageState extends State<CalendarPage> {
       showDragHandle: true,
       builder: (context) => FractionallySizedBox(
         heightFactor: 0.94,
-        child: RecipeEditor(availableTags: _customTags, initialRecipe: recipe),
+        child: RecipeEditor(
+          availableTags: _availableTags,
+          initialRecipe: recipe,
+        ),
       ),
     );
     if (result == null || !mounted) return;
@@ -450,6 +474,7 @@ class _CalendarPageState extends State<CalendarPage> {
 
   @override
   Widget build(BuildContext context) {
+    final availableTags = _availableTags.toList()..sort();
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -647,7 +672,7 @@ class _CalendarPageState extends State<CalendarPage> {
                             'Most to least',
                             _sortByPriceDescending,
                           ),
-                          if (_customTags.isNotEmpty) ...[
+                          if (availableTags.isNotEmpty) ...[
                             const PopupMenuItem<String>(
                               enabled: false,
                               height: 34,
@@ -658,7 +683,7 @@ class _CalendarPageState extends State<CalendarPage> {
                               'All tags',
                               _tagFilter == null,
                             ),
-                            for (final tag in _customTags)
+                            for (final tag in availableTags)
                               _filterMenuItem(
                                 'tag:${base64Encode(utf8.encode(tag))}',
                                 tag,
@@ -702,9 +727,7 @@ class _CalendarPageState extends State<CalendarPage> {
                               recipe: item,
                               novelty: _novelty(item.id),
                               onTap: () => _showDetails(item),
-                              onEdit: item.isCustom
-                                  ? () => _editRecipe(item)
-                                  : null,
+                              onEdit: () => _editRecipe(item),
                             ),
                           ),
                     ],
@@ -996,193 +1019,221 @@ class TimeGauge extends StatelessWidget {
   final bool compact;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: [
-      Padding(
-        padding: const EdgeInsets.only(bottom: 7),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                compact ? 'Est. time to serve' : 'Estimated time to serve',
+  Widget build(BuildContext context) {
+    final serveBreakdown = _timeBreakdown(recipe, includeRest: true);
+    final activeBreakdown = _timeBreakdown(recipe, includeRest: false);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(bottom: 7),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  compact ? 'Est. time to serve' : 'Estimated time to serve',
+                ),
               ),
-            ),
-            Text(
-              _formatDuration(recipe.totalMinutes),
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ],
-        ),
-      ),
-      ClipRRect(
-        borderRadius: BorderRadius.circular(5),
-        child: LinearProgressIndicator(
-          value: (recipe.totalMinutes / 240).clamp(0.0, 1.0),
-          minHeight: compact ? 4 : 7,
-          backgroundColor: const Color(0xFFE5EAE5),
-          color: recipe.color,
-        ),
-      ),
-      if (!compact)
-        Padding(
-          padding: const EdgeInsets.only(top: 6),
-          child: Text(
-            'Prep ${_formatDuration(recipe.prepMinutes)} · Cook ${_formatDuration(recipe.cookMinutes)} · Rest ${_formatDuration(recipe.restMinutes)}',
-            style: Theme.of(context).textTheme.bodySmall
-                ?.copyWith(color: const Color(0xFF66736D)),
+              Text(
+                _formatDuration(recipe.totalMinutes),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ],
           ),
         ),
-      if (compact)
-        Padding(
-          padding: const EdgeInsets.only(top: 5),
-          child: Text(
-            'Est. active time ${_formatDuration(recipe.activeMinutes)} · Prep ${_formatDuration(recipe.prepMinutes)} · Cook ${_formatDuration(recipe.cookMinutes)}',
-            style: Theme.of(context).textTheme.labelSmall
-                ?.copyWith(color: const Color(0xFF66736D)),
-          ),
-        ),
-      if (!compact) ...[
-        const SizedBox(height: 14),
-        Row(
-          children: [
-            const Expanded(child: Text('Estimated active time')),
-            Text(
-              _formatDuration(recipe.activeMinutes),
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          'Prep ${_formatDuration(recipe.prepMinutes)} · Cook ${_formatDuration(recipe.cookMinutes)}',
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: const Color(0xFF66736D)),
-        ),
-        const SizedBox(height: 7),
         ClipRRect(
           borderRadius: BorderRadius.circular(5),
           child: LinearProgressIndicator(
-            value: (recipe.activeMinutes / 90).clamp(0.0, 1.0),
-            minHeight: 7,
+            value: (recipe.totalMinutes / 240).clamp(0.0, 1.0),
+            minHeight: compact ? 4 : 7,
             backgroundColor: const Color(0xFFE5EAE5),
             color: recipe.color,
           ),
         ),
+        if (!compact && serveBreakdown.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              serveBreakdown,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: const Color(0xFF66736D)),
+            ),
+          ),
+        if (compact)
+          Padding(
+            padding: const EdgeInsets.only(top: 5),
+            child: Text(
+              'Est. active time ${_formatDuration(recipe.activeMinutes)}'
+              '${activeBreakdown.isEmpty ? '' : ' · $activeBreakdown'}',
+              style: Theme.of(context).textTheme.labelSmall
+                  ?.copyWith(color: const Color(0xFF66736D)),
+            ),
+          ),
+        if (!compact) ...[
+          const SizedBox(height: 14),
+          Row(
+            children: [
+              const Expanded(child: Text('Estimated active time')),
+              Text(
+                _formatDuration(recipe.activeMinutes),
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+            ],
+          ),
+          if (activeBreakdown.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            Text(
+              activeBreakdown,
+              style: Theme.of(context).textTheme.bodySmall
+                  ?.copyWith(color: const Color(0xFF66736D)),
+            ),
+          ],
+          const SizedBox(height: 7),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(5),
+            child: LinearProgressIndicator(
+              value: (recipe.activeMinutes / 90).clamp(0.0, 1.0),
+              minHeight: 7,
+              backgroundColor: const Color(0xFFE5EAE5),
+              color: recipe.color,
+            ),
+          ),
+        ],
       ],
-    ],
-  );
+    );
+  }
 }
 
-class RecipeDetails extends StatelessWidget {
+class RecipeDetails extends StatefulWidget {
   const RecipeDetails({required this.recipe, required this.novelty, super.key});
   final Recipe recipe;
   final String novelty;
 
   @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.fromLTRB(22, 8, 22, 28),
-    children: [
-      Row(
-        children: [
-          _RecipeIcon(recipe: recipe),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  recipe.category.toUpperCase(),
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: const Color(0xFF286354),
-                    fontWeight: FontWeight.w700,
+  State<RecipeDetails> createState() => _RecipeDetailsState();
+}
+
+class _RecipeDetailsState extends State<RecipeDetails> {
+  bool _ingredientsExpanded = true;
+  bool _methodExpanded = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final recipe = widget.recipe;
+    final novelty = widget.novelty;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(22, 8, 22, 28),
+      children: [
+        Row(
+          children: [
+            _RecipeIcon(recipe: recipe),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    recipe.category.toUpperCase(),
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: const Color(0xFF286354),
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-                Text(
-                  recipe.name,
-                  style: Theme.of(context).textTheme.headlineSmall
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-              ],
+                  Text(
+                    recipe.name,
+                    style: Theme.of(context).textTheme.headlineSmall
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ),
             ),
+          ],
+        ),
+        const SizedBox(height: 20),
+        Wrap(
+          spacing: 16,
+          runSpacing: 12,
+          children: [
+            _DetailMetric(label: 'Serves', value: '${recipe.servings} people'),
+            _DetailMetric(
+              label: 'Estimated cost',
+              value: _priceLevel(recipe.costPerServing),
+            ),
+            _DetailMetric(label: 'Difficulty', value: recipe.easeLabel),
+            _DetailMetric(label: 'Novelty', value: novelty),
+          ],
+        ),
+        const SizedBox(height: 20),
+        TimeGauge(recipe: recipe),
+        if (recipe.restMinutes > 0) ...[
+          const SizedBox(height: 8),
+          Text(
+            'Plus ${_formatDuration(recipe.restMinutes)} chilling time',
+            style: Theme.of(context).textTheme.bodySmall,
           ),
         ],
-      ),
-      const SizedBox(height: 20),
-      Wrap(
-        spacing: 16,
-        runSpacing: 12,
-        children: [
-          _DetailMetric(label: 'Serves', value: '${recipe.servings} people'),
-          _DetailMetric(
-            label: 'Estimated cost',
-            value: _priceLevel(recipe.costPerServing),
-          ),
-          _DetailMetric(label: 'Difficulty', value: recipe.easeLabel),
-          _DetailMetric(label: 'Novelty', value: novelty),
-        ],
-      ),
-      const SizedBox(height: 20),
-      TimeGauge(recipe: recipe),
-      if (recipe.restMinutes > 0) ...[
-        const SizedBox(height: 8),
-        Text(
-          'Plus ${_formatDuration(recipe.restMinutes)} chilling time',
-          style: Theme.of(context).textTheme.bodySmall,
+        const SizedBox(height: 24),
+        _CollapsibleSectionHeader(
+          label: 'Ingredients · ${recipe.servings} servings',
+          sectionName: 'ingredients',
+          isExpanded: _ingredientsExpanded,
+          onPressed: () =>
+              setState(() => _ingredientsExpanded = !_ingredientsExpanded),
         ),
-      ],
-      const SizedBox(height: 24),
-      Text(
-        'Ingredients · ${recipe.servings} servings',
-        style: Theme.of(context).textTheme.titleMedium
-            ?.copyWith(fontWeight: FontWeight.w700),
-      ),
-      const SizedBox(height: 8),
-      for (final ingredient in recipe.ingredients)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.only(top: 7),
-                child: Icon(Icons.circle, size: 6, color: Color(0xFF286354)),
-              ),
-              const SizedBox(width: 10),
-              Expanded(child: Text(ingredient)),
-            ],
-          ),
-        ),
-      const SizedBox(height: 22),
-      Text(
-        'Method',
-        style: Theme.of(context).textTheme.titleMedium
-            ?.copyWith(fontWeight: FontWeight.w700),
-      ),
-      const SizedBox(height: 8),
-      for (var index = 0; index < recipe.steps.length; index++)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 7),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              CircleAvatar(
-                radius: 12,
-                backgroundColor: const Color(0xFFE9EFE9),
-                child: Text(
-                  '${index + 1}',
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Color(0xFF286354),
+        if (_ingredientsExpanded) ...[
+          const SizedBox(height: 8),
+          for (final ingredient in recipe.ingredients)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 5),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 7),
+                    child: Icon(
+                      Icons.circle,
+                      size: 6,
+                      color: Color(0xFF286354),
+                    ),
                   ),
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(ingredient)),
+                ],
               ),
-              const SizedBox(width: 11),
-              Expanded(child: Text(recipe.steps[index])),
-            ],
-          ),
+            ),
+        ],
+        const SizedBox(height: 22),
+        _CollapsibleSectionHeader(
+          label: 'Method',
+          sectionName: 'method',
+          isExpanded: _methodExpanded,
+          onPressed: () => setState(() => _methodExpanded = !_methodExpanded),
         ),
-      if (recipe.isCustom) ...[
+        if (_methodExpanded) ...[
+          const SizedBox(height: 8),
+          for (var index = 0; index < recipe.steps.length; index++)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 7),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  CircleAvatar(
+                    radius: 12,
+                    backgroundColor: const Color(0xFFE9EFE9),
+                    child: Text(
+                      '${index + 1}',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Color(0xFF286354),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 11),
+                  Expanded(child: Text(recipe.steps[index])),
+                ],
+              ),
+            ),
+        ],
         const SizedBox(height: 18),
         FilledButton.icon(
           onPressed: () => Navigator.pop(context, true),
@@ -1190,6 +1241,39 @@ class RecipeDetails extends StatelessWidget {
           label: const Text('Edit recipe'),
         ),
       ],
+    );
+  }
+}
+
+class _CollapsibleSectionHeader extends StatelessWidget {
+  const _CollapsibleSectionHeader({
+    required this.label,
+    required this.sectionName,
+    required this.isExpanded,
+    required this.onPressed,
+  });
+
+  final String label;
+  final String sectionName;
+  final bool isExpanded;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.titleMedium
+              ?.copyWith(fontWeight: FontWeight.w700),
+        ),
+      ),
+      IconButton(
+        key: ValueKey('toggle-$sectionName'),
+        tooltip: '${isExpanded ? 'Minimize' : 'Expand'} $sectionName',
+        onPressed: onPressed,
+        icon: Icon(isExpanded ? Icons.expand_less : Icons.expand_more),
+      ),
     ],
   );
 }
@@ -1239,7 +1323,7 @@ class Recipe {
     required this.steps,
     this.tags = const [],
     this.imageData,
-    this.isCustom = false,
+    this.isUserModified = false,
   });
 
   final String id;
@@ -1258,7 +1342,7 @@ class Recipe {
   final List<String> steps;
   final List<String> tags;
   final String? imageData;
-  final bool isCustom;
+  final bool isUserModified;
 
   int get activeMinutes => prepMinutes + cookMinutes;
 
@@ -1308,7 +1392,7 @@ class Recipe {
       steps: (json['steps'] as List<dynamic>).cast<String>(),
       tags: (json['tags'] as List<dynamic>).cast<String>(),
       imageData: json['imageData'] as String?,
-      isCustom: true,
+      isUserModified: true,
     );
   }
 }
@@ -1475,7 +1559,7 @@ class _RecipeEditorState extends State<RecipeEditor> {
           .toList(),
       tags: _selectedTags.toList(),
       imageData: _imageBytes == null ? null : base64Encode(_imageBytes!),
-      isCustom: true,
+      isUserModified: true,
     );
     Navigator.pop(
       context,
@@ -1755,6 +1839,13 @@ DateTime _startOfWeek(DateTime date) =>
 
 String _dateKey(DateTime date) =>
     '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+
+String _timeBreakdown(Recipe recipe, {required bool includeRest}) => [
+  if (recipe.prepMinutes > 0) 'Prep ${_formatDuration(recipe.prepMinutes)}',
+  if (recipe.cookMinutes > 0) 'Cook ${_formatDuration(recipe.cookMinutes)}',
+  if (includeRest && recipe.restMinutes > 0)
+    'Rest ${_formatDuration(recipe.restMinutes)}',
+].join(' · ');
 
 String _formatDuration(int minutes) => minutes >= 60
     ? '${minutes ~/ 60} hr${minutes % 60 == 0 ? '' : ' ${minutes % 60} min'}'

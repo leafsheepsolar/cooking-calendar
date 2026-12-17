@@ -48,12 +48,87 @@ void main() {
 
     await tester.tap(find.text('Add meal'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('picker-jello')));
+    final jelloOption = find.byKey(const ValueKey('picker-jello'));
+    await tester.ensureVisible(jelloOption);
+    await tester.pumpAndSettle();
+    await tester.tap(jelloOption);
     await tester.pumpAndSettle();
 
     expect(find.text('2 meals planned'), findsOneWidget);
     expect(find.text('Shrimp cocktail'), findsOneWidget);
     expect(find.text('Jello'), findsOneWidget);
+  });
+
+  testWidgets('minimizes and expands recipe detail sections', (tester) async {
+    tester.view.physicalSize = const Size(800, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const CookingCalendarApp());
+    await tester.pumpAndSettle();
+    final caesarRecipe = find.text('Caesar salad');
+    await tester.ensureVisible(caesarRecipe);
+    await tester.tap(caesarRecipe);
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Cook 0 min'), findsNothing);
+    expect(find.textContaining('Rest 0 min'), findsNothing);
+
+    final ingredient = find.text('1 large romaine heart');
+    final ingredientToggle = find.byKey(const ValueKey('toggle-ingredients'));
+    await tester.ensureVisible(ingredientToggle);
+    expect(ingredient, findsOneWidget);
+    await tester.tap(ingredientToggle);
+    await tester.pumpAndSettle();
+    expect(ingredient, findsNothing);
+
+    final firstStep = find.text('Wash, dry and chop the romaine.');
+    final methodToggle = find.byKey(const ValueKey('toggle-method'));
+    await tester.ensureVisible(methodToggle);
+    expect(firstStep, findsOneWidget);
+    await tester.tap(methodToggle);
+    await tester.pumpAndSettle();
+    expect(firstStep, findsNothing);
+
+    await tester.tap(methodToggle);
+    await tester.pumpAndSettle();
+    expect(firstStep, findsOneWidget);
+    await tester.ensureVisible(ingredientToggle);
+    await tester.tap(ingredientToggle);
+    await tester.pumpAndSettle();
+    expect(ingredient, findsOneWidget);
+  });
+
+  testWidgets('keeps the last method step above the bottom system inset', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 1600);
+    tester.view.devicePixelRatio = 1;
+    tester.view.viewPadding = const FakeViewPadding(bottom: 48);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetViewPadding);
+
+    await tester.pumpWidget(const CookingCalendarApp());
+    await tester.pumpAndSettle();
+    final shrimpRecipe = find.text('Shrimp cocktail');
+    await tester.ensureVisible(shrimpRecipe);
+    await tester.tap(shrimpRecipe);
+    await tester.pumpAndSettle();
+
+    final lastStep = find.text(
+      'Serve the chilled shrimp around a bowl of cocktail sauce with lemon wedges.',
+    );
+    await tester.ensureVisible(lastStep);
+    await tester.pumpAndSettle();
+
+    expect(
+      tester.getRect(lastStep).bottom,
+      lessThanOrEqualTo(
+        tester.view.physicalSize.height - tester.view.viewPadding.bottom,
+      ),
+    );
   });
 
   testWidgets('filters the recipe library by course', (tester) async {
@@ -84,6 +159,49 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('1 of 4 recipes'), findsOneWidget);
+
+    await tester.ensureVisible(filterMenu);
+    await tester.tap(filterMenu);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Seafood'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 of 4 recipes'), findsOneWidget);
+    expect(find.text('Shrimp cocktail'), findsOneWidget);
+  });
+
+  testWidgets('edits and persists a built-in recipe', (tester) async {
+    tester.view.physicalSize = const Size(800, 1800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(const CookingCalendarApp());
+    await tester.pumpAndSettle();
+
+    final editButton = find.byTooltip('Edit recipe: Jello');
+    await tester.ensureVisible(editButton);
+    await tester.tap(editButton);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('recipe-name-field')),
+      'Fruit gelatin',
+    );
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Fruit gelatin'), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpWidget(const CookingCalendarApp());
+    await tester.pumpAndSettle();
+    expect(find.text('Fruit gelatin'), findsOneWidget);
+
+    final recipeName = find.text('Fruit gelatin');
+    await tester.ensureVisible(recipeName);
+    await tester.tap(recipeName);
+    await tester.pumpAndSettle();
+    expect(find.text('Edit recipe'), findsOneWidget);
   });
 
   testWidgets('creates a tagged custom recipe in the library', (tester) async {
