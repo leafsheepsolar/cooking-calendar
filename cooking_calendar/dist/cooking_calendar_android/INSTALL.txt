@@ -1,0 +1,13 @@
+Cooking Calendar - Android preview
+
+Install:
+1. Copy Cooking_Calendar.apk to your Android phone, or download it directly
+   on the phone.
+2. Open the APK from Downloads or the Files app.
+3. If prompted, allow that app to install unknown apps, return to the APK,
+   and tap Install.
+4. Open Cooking Calendar from the home screen or app list.
+
+This is a preview APK signed with a development key, not a Play Store release.
+App recipes, photos, and meal plans are stored locally on this device. Uninstalling
+the app removes its local data.

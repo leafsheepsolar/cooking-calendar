@@ -1,12 +1,25 @@
-Cooking Calendar - Windows Preview
+Cooking Calendar - Preview Builds
 
-This is a portable debug preview, not a finished or optimized release.
+WINDOWS PORTABLE
+Package: cooking_calendar_windows_portable.zip
 
-To run:
 1. Extract the entire ZIP into a folder.
 2. Open the extracted folder.
 3. Double-click cooking_calendar.exe.
 
-Keep the files and data folder together. The app saves recipes, photos, and
-meal plans locally for the current Windows user. It does not sync or back up
-this data to another device.
+Keep the executable, Flutter DLL, and data folder together. This is a debug
+preview, not an optimized release. Recipes, photos, and meal plans are stored
+locally for the current Windows user; they are not synced or backed up.
+
+ANDROID
+Package: dist\cooking_calendar_android\Cooking_Calendar.apk
+
+1. Copy the APK to your Android phone, or download it directly on the phone.
+2. Open it from Downloads or the Files app.
+3. If prompted, allow that app to install unknown apps, return to the APK,
+   and tap Install.
+4. Open Cooking Calendar from the home screen or app list.
+
+This preview APK is signed with a development key and is not a Play Store
+release. Recipes, photos, and meal plans are stored locally on the device.
+Uninstalling the app removes its local data.
